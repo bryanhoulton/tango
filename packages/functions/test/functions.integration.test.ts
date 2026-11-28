@@ -3,10 +3,11 @@ import { createServer } from 'node:net'
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTables, createTestConnection, testDialect } from '../../../test/database.js'
+
 import { serve, type DevServer } from '@tango-ts/adapters'
 import { jsonResponse } from '@tango-ts/http'
 import {
-  createMysqlConnection,
   f,
   model,
   withConnection,
@@ -65,20 +66,9 @@ let server: DevServer
 
 beforeAll(async () => {
   // No silent skip when the DB is missing — this throws loudly (project policy).
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists function_email_logs`.execute(db)
-  await sql`
-    create table function_email_logs (
-      id int primary key auto_increment,
-      recipient varchar(255) not null
-    )
-  `.execute(db)
+  await createTables(db, testDialect(), [EmailLog])
 
   const port = await freePort()
   const coreApp = defineApp({
@@ -129,7 +119,7 @@ afterAll(async () => {
   await project.dispose()
 })
 
-describe('functions over the http transport against a real MySQL', () => {
+describe(`functions over the http transport against a real ${testDialect()}`, () => {
   it('invoke() round-trips through a second HTTP invocation and writes via the ORM', async () => {
     const response = await fetch(`${server.url}/core/welcome/`, {
       method: 'POST',

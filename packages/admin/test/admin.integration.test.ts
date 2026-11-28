@@ -1,13 +1,14 @@
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTables, createTestConnection, testDialect } from '../../../test/database.js'
+
 // Relative import: the vitest alias for @tango-ts/contrib-auth points at the
 // package root entry, which does not cover the `/app` subpath export.
 import { app } from '../../contrib-auth/src/app.js'
 import { createSuperuser, createUser, User } from '@tango-ts/contrib-auth'
 import { migrateApp } from '@tango-ts/cli'
 import {
-  createMysqlConnection,
   f,
   model,
   withConnection,
@@ -85,13 +86,7 @@ async function login(email: string, password: string): Promise<Response> {
 }
 
 beforeAll(async () => {
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists admin_test_posts`.execute(db)
   await sql`drop table if exists auth_tokens`.execute(db)
   await sql`drop table if exists auth_users`.execute(db)
@@ -100,15 +95,7 @@ beforeAll(async () => {
   `.execute(db).catch(() => undefined)
 
   await migrateApp({ app, db })
-  await sql`
-    create table admin_test_posts (
-      id int not null auto_increment primary key,
-      title varchar(255) not null,
-      body text not null,
-      published tinyint(1) not null default 0,
-      authorId int not null
-    )
-  `.execute(db)
+  await createTables(db, testDialect(), [Post])
 
   await withConnection(db, async () => {
     await createSuperuser({

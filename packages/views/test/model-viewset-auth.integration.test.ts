@@ -1,13 +1,14 @@
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTables, createTestConnection, testDialect } from '../../../test/database.js'
+
 import {
   BearerTokenAuthentication,
   IsAdminUser,
   IsAuthenticated
 } from '@tango-ts/auth'
 import {
-  createMysqlConnection,
   f,
   model,
   withConnection,
@@ -70,21 +71,9 @@ async function handle(router: typeof authenticatedRouter, request: Request) {
 }
 
 beforeAll(async () => {
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists viewset_auth_users`.execute(db)
-  await sql`
-    create table viewset_auth_users (
-      id int primary key auto_increment,
-      email varchar(255) not null unique,
-      name varchar(255) not null
-    )
-  `.execute(db)
+  await createTables(db, testDialect(), [User])
   await sql`
     insert into viewset_auth_users (email, name) values ('ada@example.com', 'Ada')
   `.execute(db)

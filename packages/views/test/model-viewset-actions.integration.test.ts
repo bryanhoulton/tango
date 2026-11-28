@@ -1,6 +1,8 @@
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTables, createTestConnection, testDialect } from '../../../test/database.js'
+
 import {
   AllowAny,
   BearerTokenAuthentication,
@@ -10,7 +12,6 @@ import {
 } from '@tango-ts/auth'
 import type { RequestContext } from '@tango-ts/http'
 import {
-  createMysqlConnection,
   f,
   model,
   withConnection,
@@ -177,28 +178,19 @@ const ownerOnly = request(ownerOnlyRouter)
 const open = request(openRouter)
 
 beforeAll(async () => {
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists action_posts`.execute(db)
-  await sql`
-    create table action_posts (
-      id int primary key auto_increment,
-      ownerId int not null,
-      title varchar(255) not null,
-      status varchar(20) not null default 'draft'
-    )
-  `.execute(db)
-  await sql`
-    insert into action_posts (id, ownerId, title) values
-      (1, 1, 'Alice first'),
-      (2, 1, 'Alice second'),
-      (3, 2, 'Bob only')
-  `.execute(db)
+  await createTables(db, testDialect(), [Post])
+  // Fresh table, so ids come out as 1, 2, 3 on every dialect (explicit ids
+  // would leave a Postgres identity sequence behind the data).
+  await db
+    .insertInto('action_posts')
+    .values([
+      { ownerId: 1, title: 'Alice first' },
+      { ownerId: 1, title: 'Alice second' },
+      { ownerId: 2, title: 'Bob only' }
+    ])
+    .execute()
 })
 
 afterAll(async () => {

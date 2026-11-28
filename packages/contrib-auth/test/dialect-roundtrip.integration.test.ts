@@ -1,34 +1,21 @@
-// End-to-end PostgreSQL smoke suite: the shipped contrib-auth migration applied
-// to a real Postgres through the CLI's migrate path, the live schema read back
-// by introspection, and the ORM (create via RETURNING, ILIKE lookups, update,
-// count, atomic) running against it. The broader integration suites are
-// parameterized over both dialects in a follow-up; this proves the Postgres
-// path end to end in the meantime. Never skips: a missing Postgres fails loudly.
+// End-to-end round trip on each supported database: `tango migrate`'s
+// database creation + the shipped contrib-auth migration, the live schema read
+// back by introspection and compared to the models, and the ORM (create,
+// case-(in)sensitive lookups, update, count, atomic) on top. Runs once per
+// database project (test/database.ts). Never skips: a missing DB fails loudly.
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { ensureDatabase, migrateApp } from '@tango-ts/cli'
 import { buildSnapshot, introspectSchema } from '@tango-ts/migrations'
-import {
-  atomic,
-  createConnection,
-  databaseConfigFromEnv,
-  dialectOf,
-  withConnection,
-  type LooseDatabase
-} from '@tango-ts/orm'
+import { atomic, createConnection, dialectOf, withConnection, type LooseDatabase } from '@tango-ts/orm'
+
+import { testDatabaseConfig } from '../../../test/database.js'
 
 import { app } from '../src/app.js'
 import { createUser, User } from '../src/index.js'
 
-const config = databaseConfigFromEnv(
-  {},
-  {
-    TANGO_DATABASE_URL:
-      process.env.TANGO_TEST_POSTGRES_URL ??
-      'postgres://postgres:tango@127.0.0.1:5433/tango_test'
-  }
-)
+const config = testDatabaseConfig()
 
 let db: Kysely<LooseDatabase>
 
@@ -51,10 +38,9 @@ afterAll(async () => {
   }
 })
 
-describe('PostgreSQL end to end', () => {
-  it('connects with the Postgres dialect', () => {
-    expect(config.dialect).toBe('postgres')
-    expect(dialectOf(db)).toBe('postgres')
+describe(`${config.dialect} end to end`, () => {
+  it('connects with the configured dialect', () => {
+    expect(dialectOf(db)).toBe(config.dialect)
   })
 
   it('applies the shipped contrib-auth migration, idempotently', async () => {
@@ -82,7 +68,7 @@ describe('PostgreSQL end to end', () => {
     }
   })
 
-  it('creates rows via RETURNING with defaults, booleans, and timestamps', async () => {
+  it('creates rows with defaults, booleans, and timestamps', async () => {
     await withConnection(db, async () => {
       const user = await createUser({ email: 'Ada@Example.com', password: 'pw-123456' })
       expect(user.id).toBeTypeOf('number')

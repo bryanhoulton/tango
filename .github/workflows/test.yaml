@@ -2,9 +2,11 @@
 #
 # Mirrors the local flow: build package dists (templates and package tests
 # resolve @tango-ts/* through dist types), typecheck, run the no-DB unit +
-# type-level suite, the built-package tests, and the integration suite against
-# a REAL MySQL and a REAL PostgreSQL — integration tests never skip when a DB
-# is missing (project policy), so the service containers are not optional.
+# type-level suite, the built-package tests, and the integration suite. Every
+# integration suite runs once per database project (vitest.integration.config.ts):
+# a REAL MySQL, a REAL PostgreSQL, and that Postgres through PgBouncer in
+# transaction mode. Integration tests never skip when a DB is missing (project
+# policy), so the service containers are not optional.
 #
 # Lint and the serverless bundle guards run in import-graph.yaml.
 name: Tests
@@ -52,14 +54,34 @@ jobs:
           --health-interval 3s
           --health-timeout 5s
           --health-retries 30
+      # Transaction-mode pooler in front of the postgres service, as on
+      # PlanetScale Postgres. Service containers share a network, so the
+      # `postgres` label resolves as a hostname.
+      pgbouncer:
+        image: edoburu/pgbouncer:v1.24.1-p1
+        env:
+          DB_HOST: postgres
+          DB_PORT: '5432'
+          DB_USER: postgres
+          DB_PASSWORD: tango
+          DB_NAME: tango_test
+          POOL_MODE: transaction
+          AUTH_TYPE: scram-sha-256
+          MAX_CLIENT_CONN: '200'
+          DEFAULT_POOL_SIZE: '5'
+        ports:
+          - 6433:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U postgres"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 30
 
     env:
-      TANGO_DB_HOST: 127.0.0.1
-      TANGO_DB_PORT: 3307
-      TANGO_DB_USER: root
-      TANGO_DB_PASSWORD: tango
-      TANGO_DB_NAME: tango_test
+      # Integration database projects (defaults shown; see test/README.md).
+      TANGO_TEST_MYSQL_URL: mysql://root:tango@127.0.0.1:3307/tango_test
       TANGO_TEST_POSTGRES_URL: postgres://postgres:tango@127.0.0.1:5433/tango_test
+      TANGO_TEST_PGBOUNCER_URL: postgres://postgres:tango@127.0.0.1:6433/tango_test
 
     steps:
       - uses: actions/checkout@v4
@@ -93,5 +115,5 @@ jobs:
       - name: Built-package tests
         run: yarn vitest run --config vitest.package.config.ts
 
-      - name: Integration tests (real MySQL + PostgreSQL)
+      - name: Integration tests (MySQL, PostgreSQL, PostgreSQL via PgBouncer)
         run: yarn vitest run --config vitest.integration.config.ts

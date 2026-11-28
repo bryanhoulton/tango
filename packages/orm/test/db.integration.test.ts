@@ -1,8 +1,8 @@
-import { sql, type Kysely } from 'kysely'
+import type { Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTables, createTestConnection, dropTables, testDialect } from '../../../test/database.js'
 import {
-  createMysqlConnection,
   DoesNotExist,
   atomic,
   f,
@@ -73,109 +73,34 @@ const Task = model('tasks', {
 
 let db: Kysely<LooseDatabase>
 
+const MODELS = [User, Author, Post, Organization, AuthorWithOrg, Book, Feature, Tag, Task]
+const TABLES = [
+  'tasks',
+  'tags',
+  'features',
+  'posts',
+  'books',
+  'authors_with_org',
+  'organizations',
+  'authors',
+  'users'
+]
+
 beforeAll(async () => {
   // No silent skip when the DB is missing — this throws loudly (project policy).
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
-
-  await sql`drop table if exists posts`.execute(db)
-  await sql`drop table if exists books`.execute(db)
-  await sql`drop table if exists authors_with_org`.execute(db)
-  await sql`drop table if exists organizations`.execute(db)
-  await sql`drop table if exists authors`.execute(db)
-  await sql`drop table if exists users`.execute(db)
-  await sql`
-    create table users (
-      id int primary key auto_increment,
-      email varchar(255) not null unique,
-      age int null,
-      name varchar(255) not null
-    )
-  `.execute(db)
-  await sql`
-    create table authors (
-      id int primary key auto_increment,
-      email varchar(255) not null unique,
-      name varchar(255) not null
-    )
-  `.execute(db)
-  await sql`
-    create table posts (
-      id int primary key auto_increment,
-      authorId int not null,
-      title varchar(255) not null,
-      constraint posts_authorId_fk foreign key (authorId) references authors(id) on delete cascade
-    )
-  `.execute(db)
-  await sql`
-    create table organizations (
-      id int primary key auto_increment,
-      name varchar(255) not null
-    )
-  `.execute(db)
-  await sql`
-    create table authors_with_org (
-      id int primary key auto_increment,
-      organizationId int not null,
-      email varchar(255) not null unique,
-      name varchar(255) not null,
-      constraint authors_with_org_organizationId_fk foreign key (organizationId) references organizations(id) on delete cascade
-    )
-  `.execute(db)
-  await sql`
-    create table books (
-      id int primary key auto_increment,
-      authorId int not null,
-      title varchar(255) not null,
-      constraint books_authorId_fk foreign key (authorId) references authors_with_org(id) on delete cascade
-    )
-  `.execute(db)
-  await sql`
-    create table features (
-      id int primary key auto_increment,
-      name varchar(255) not null,
-      enabled tinyint(1) not null default 0
-    )
-  `.execute(db)
-  await sql`drop table if exists tasks`.execute(db)
-  await sql`drop table if exists tags`.execute(db)
-  await sql`
-    create table tags (
-      id int primary key auto_increment,
-      name varchar(255) not null
-    )
-  `.execute(db)
-  await sql`
-    create table tasks (
-      id int primary key auto_increment,
-      tag_id int null,
-      title varchar(255) not null,
-      constraint tasks_tag_id_fk foreign key (tag_id) references tags(id) on delete cascade
-    )
-  `.execute(db)
+  db = createTestConnection()
+  await dropTables(db, TABLES)
+  await createTables(db, testDialect(), MODELS)
 })
 
 afterAll(async () => {
   if (db !== undefined) {
-    await sql`drop table if exists tasks`.execute(db)
-    await sql`drop table if exists tags`.execute(db)
-    await sql`drop table if exists features`.execute(db)
-    await sql`drop table if exists posts`.execute(db)
-    await sql`drop table if exists books`.execute(db)
-    await sql`drop table if exists authors_with_org`.execute(db)
-    await sql`drop table if exists organizations`.execute(db)
-    await sql`drop table if exists authors`.execute(db)
-    await sql`drop table if exists users`.execute(db)
+    await dropTables(db, TABLES)
     await db.destroy()
   }
 })
 
-describe('ORM against a real MySQL', () => {
+describe(`ORM against a real ${testDialect()}`, () => {
   it('creates a row and reads it back with inferred types', async () => {
     await withConnection(db, async () => {
       const created = await User.objects.create({

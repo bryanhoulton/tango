@@ -8,6 +8,7 @@
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts",
     "packages/*/templates/**/*.ts",
+    "test/**/*.ts",
     "apps/**/*.ts",
     "*.config.ts"
   ],

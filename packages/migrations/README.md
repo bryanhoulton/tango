@@ -61,5 +61,6 @@ Everything re-exported from `src/index.ts`.
   `MigrationAutodetector` (via `uv run` + Django) and compared. Fails loudly if uv or
   Django is unavailable — it never skips.
 - Integration (`test/executor.integration.test.ts`): the round-trip keystone — apply to
-  real MySQL, `introspectSchema`, and assert the live schema equals the target snapshot;
-  plus idempotency and rollback.
+  each real database (MySQL, PostgreSQL, PostgreSQL via PgBouncer), `introspectSchema`,
+  and assert the live schema equals the target snapshot; plus idempotency and rollback.
+- Unit (`test/postgres.test.ts`): exact forward/reverse PostgreSQL DDL per operation.

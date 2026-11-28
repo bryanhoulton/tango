@@ -93,7 +93,8 @@ exported for adapters/tests but is not the user-facing API.
 - Type-level (`test/model.test-d.ts`): asserts `objects.filter`/`create` inference and
   that invalid lookups / wrong value types / unknown nested or reverse relations fail
   to compile.
-- Integration (`test/db.integration.test.ts`): real MySQL — create, filter, get,
+- Integration (`test/db.integration.test.ts`): runs once per database project —
+  real MySQL, real PostgreSQL, and PostgreSQL through PgBouncer (`test/database.ts`) — create, filter, get,
   update/delete helpers, transaction commit/rollback, nested relation traversal,
   reverse relation traversal, nested `selectRelated`, thenable execution. Never skips
   when the DB is down; it fails loudly.
