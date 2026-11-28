@@ -2,9 +2,9 @@
 
 ## Responsibility
 
-Schema **state**, the **autodetector**, the **MySQL renderers**, and the **executor**.
+Schema **state**, the **autodetector**, the **MySQL and PostgreSQL renderers**, and the **executor**.
 Turns model definitions into a normalized `SchemaSnapshot`, diffs two snapshots
-(expected -> target) into reversible `Operation`s, renders those to MySQL DDL, and
+(expected -> target) into reversible `Operation`s, renders those to MySQL or PostgreSQL DDL, and
 applies/rolls them back against a real database with a `tango_migrations` ledger.
 `introspectSchema` reads the live DB back into a snapshot for round-trip verification
 and drift detection. Detection is **pure and DB-free** (CI/serverless friendly);
@@ -22,15 +22,26 @@ application runs at **deploy time**, never per request.
   `alterColumn`, `renameColumn`, `addUnique`, `dropUnique`, `runSql` (escape hatch).
 - `diffSnapshots(from, to, { renames })` — deterministic, ordered autodetector.
 - `detectRenameCandidates(from, to)` — ambiguous drop+add pairs for the CLI to prompt on.
-- `renderOperation` / `renderOperations` — `Operation` -> forward + reverse MySQL DDL.
-- `introspectSchema(db)` — live MySQL (`information_schema`) -> `SchemaSnapshot`.
+- `renderOperation(op, dialect?)` / `renderOperations(ops, dialect?)` — `Operation`
+  -> forward + reverse DDL. MySQL by default (existing output is byte-identical);
+  `'postgres'` renders identity columns, `timestamptz`, native `boolean`,
+  `double precision`, double-quoted identifiers, and per-attribute `ALTER COLUMN`.
+- `introspectSchema(db)` — live DB -> `SchemaSnapshot`: MySQL via `information_schema`,
+  Postgres via `information_schema` + `pg_catalog` (constraints).
 - `planMigration`, `migrate`, `rollback`, `appliedMigrations`, `ensureMigrationsTable`.
+  The executor detects the dialect from the connection. On Postgres each migration
+  (its DDL plus its ledger row) runs in one transaction; `Migration.atomic: false`
+  opts out (Django's `Migration.atomic`).
 
 ## Design patterns that matter here
 
 - **Single source of truth (P2):** snapshots are derived from the same `FieldSpec`
   that drives the ORM. No separate schema declaration.
 - **Pure / DB-free:** detection never touches a database (CI + serverless friendly).
+- **Dialect-neutral snapshots:** a snapshot records logical column types (`int`,
+  `datetime`, ...), never dialect types. Rendering happens at apply time, so the
+  same migration files apply to MySQL and PostgreSQL, and existing MySQL projects'
+  snapshots and migrations are unchanged.
 - **Snapshot-diff, not replay:** the "from" state is a stored snapshot, not a replay of
   historical operations — simpler and deterministic.
 - **No destructive guessing:** renames are supplied explicitly (interactive prompt or

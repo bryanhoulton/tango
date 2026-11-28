@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-import { createMysqlConnection } from '@tango-ts/orm'
+import { createConnection, type DatabaseConnectionConfig } from '@tango-ts/orm'
 
 import {
   checkMigrations,
   createSuperuserCommand,
-  ensureMysqlDatabase,
+  databaseConnectionOptionsFromEnv,
+  ensureDatabase,
   loadApp,
   makemigrations,
   migrateApp,
-  mysqlConnectionOptionsFromEnv,
   runDevServer,
   runServer,
   startApp,
@@ -134,12 +134,12 @@ async function main(): Promise<void> {
 
   if (command === 'migrate') {
     const database = valueAfter(args, '--database')
-    const dbOptions = {
-      ...mysqlConnectionOptionsFromEnv(),
+    const dbOptions: DatabaseConnectionConfig = {
+      ...databaseConnectionOptionsFromEnv(),
       ...(database === undefined ? {} : { database })
     }
-    await ensureMysqlDatabase(dbOptions)
-    const db = createMysqlConnection(dbOptions)
+    await ensureDatabase(dbOptions)
+    const db = createConnection(dbOptions)
     try {
       const applied = await migrateApp({ app, db, migrationsDir })
       console.log(

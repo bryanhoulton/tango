@@ -105,7 +105,8 @@ curl http://127.0.0.1:8000/core/health/live/
     yarn migrate
     ```
 
-    By default, `mysqlFromEnv()` reads `TANGO_DB_HOST`, `TANGO_DB_PORT`,
+    By default, `databaseFromEnv()` reads `TANGO_DATABASE_URL` (`mysql://` or
+    `postgres://`) or `TANGO_DB_DIALECT`, `TANGO_DB_HOST`, `TANGO_DB_PORT`,
     `TANGO_DB_USER`, `TANGO_DB_PASSWORD`, and `TANGO_DB_NAME`. If
     `TANGO_DB_NAME` is not set, the generated project derives a database name
     from the project name. See [Database configuration](/deployment/database)
@@ -129,14 +130,14 @@ combining the root routes, a list of apps, and the database connection:
 
 ```ts
 import { addOpenApiRoute } from '@tango-ts/openapi'
-import { defineProject, mysqlFromEnv } from '@tango-ts/server'
+import { databaseFromEnv, defineProject } from '@tango-ts/server'
 
 import { app as coreApp } from './apps/core/app.js'
 import { routes } from './routes.js'
 
 export const project = defineProject({
   name: 'shop',
-  database: mysqlFromEnv({ projectName: 'shop' }),
+  database: databaseFromEnv({ projectName: 'shop' }),
   routes,
   apps: [coreApp]
 })

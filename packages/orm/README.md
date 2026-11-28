@@ -4,7 +4,7 @@
 
 The runtime ORM. Turns a declarative model definition into a typed, lazy query API
 (`Model.objects.filter(...).get()`, `.create(...)`) and compiles it to SQL via
-[Kysely](https://kysely.dev/) for MySQL. Owns field builders, the model/manager,
+[Kysely](https://kysely.dev/) for MySQL or PostgreSQL. Owns field builders, the model/manager,
 the lazy QuerySet, Django-style lookups, and the request-scoped connection. Does
 **not** own migrations (schema diff/DDL) or serialization — those are sibling packages.
 
@@ -34,7 +34,9 @@ the lazy QuerySet, Django-style lookups, and the request-scoped connection. Does
   to SQL with no DB; `.orderBy('name', '-createdAt')`, `.limit(n)`, `.offset(n)`,
   and `.count()` (SQL `COUNT(*)`, with `.compileCount()` for assertions).
 - Lookups: `exact`, `in`, `isnull`, `gt/gte/lt/lte`, `contains`, `icontains`,
-  `startswith`, `endswith` (case-sensitivity matches Django on MySQL).
+  `startswith`, `endswith`. Case-sensitivity matches Django on each dialect:
+  `icontains` is `LIKE` on MySQL and `ILIKE` on Postgres; the case-sensitive
+  lookups are `LIKE BINARY` on MySQL and plain `LIKE` on Postgres.
 - Relation traversal for FK fields by convention: `authorId` exposes `author`, so
   `Post.objects.filter({ author__email__icontains: 'x' })` compiles to a join.
 - Nested FK traversal: `Book.objects.filter({ author__organization__name: 'Labs' })`.
@@ -42,9 +44,24 @@ the lazy QuerySet, Django-style lookups, and the request-scoped connection. Does
   authors__name__icontains: 'ada' })`.
 - `selectRelated('author')` and `selectRelated('author__organization')` eager-load FK
   targets and inflate joined columns into nested objects on each result row.
-- `withConnection` / `getConnection` / `createMysqlConnection`, and `COMPILE_ONLY`.
+- `withConnection` / `getConnection` / `createMysqlConnection` /
+  `createPostgresConnection` / `createConnection(config)` (dispatches on
+  `config.dialect`), `dialectOf(db)`, and `COMPILE_ONLY` / `COMPILE_ONLY_POSTGRES`.
+  `QuerySet.compile(dialect?)` compiles for the given dialect, else the active
+  connection's, else MySQL.
+- Dialect differences live in the ORM, not in user code: on Postgres `create()`
+  uses `RETURNING` (one round trip) and `update()` refreshes `autoNow` columns
+  (Postgres has no `ON UPDATE CURRENT_TIMESTAMP`). The `pg` pool uses per-pool
+  type parsers (never the global `pg.types`), parses `int8` (`COUNT(*)`) into a
+  safe JS number, and sends only unnamed statements, so it works through
+  PgBouncer in transaction mode.
 - `atomic(fn)` — runs ORM work inside a transaction scoped to the current connection.
-- `mysqlConfigFromEnv(options?, env?)` — the single resolution path for database
+- `databaseConfigFromEnv(options?, env?)` — dialect-aware resolution: dialect
+  from `options.dialect` > URL scheme (`mysql://`, `postgres://`, `postgresql://`)
+  > `TANGO_DB_DIALECT` > `mysql`, and an explicit dialect that contradicts the
+  URL throws. Postgres URLs accept libpq's `sslmode`; a Postgres URL without a
+  port means 5432. Returns a config tagged with `dialect`.
+- `mysqlConfigFromEnv(options?, env?)` — the MySQL-pinned resolution path for database
   configuration: explicit options > `TANGO_DATABASE_URL`/`DATABASE_URL` >
   `TANGO_DB_*` variables > development defaults. Supports TLS (`TANGO_DB_SSL`)
   and pool sizing (`TANGO_DB_POOL_SIZE`), and refuses development defaults when

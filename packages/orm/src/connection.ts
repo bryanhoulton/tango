@@ -1,15 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 import {
-  DummyDriver,
   Kysely,
-  MysqlAdapter,
   MysqlDialect,
-  MysqlIntrospector,
-  MysqlQueryCompiler,
+  PostgresDialect,
   type Transaction
 } from 'kysely'
 import { createPool, type PoolOptions } from 'mysql2'
+import { Pool as PgPool, types as pgTypes, type PoolConfig as PgPoolConfig } from 'pg'
+
+import type { DatabaseConnectionConfig, PostgresConnectionConfig } from './env.js'
 
 /** A row of unknown columns — keeps the internal Kysely bridge typed without `any`. */
 export type LooseRow = Record<string, unknown>
@@ -41,6 +41,11 @@ export function getConnection(): ActiveConnection {
     )
   }
   return db
+}
+
+/** The active connection if one is in scope, without throwing. */
+export function currentConnection(): ActiveConnection | undefined {
+  return storage.getStore()
 }
 
 function canStartTransaction(
@@ -79,16 +84,78 @@ export function createMysqlConnection(
   })
 }
 
-/**
- * A driverless Kysely used only to compile queries to SQL — no database required.
- * This powers the unit tests that assert generated SQL. It is pure, deterministic,
- * and immutable, so it is safe as a module constant (it holds no request state).
- */
-export const COMPILE_ONLY: Kysely<LooseDatabase> = new Kysely<LooseDatabase>({
-  dialect: {
-    createAdapter: () => new MysqlAdapter(),
-    createDriver: () => new DummyDriver(),
-    createQueryCompiler: () => new MysqlQueryCompiler(),
-    createIntrospector: (db) => new MysqlIntrospector(db)
+const PG_INT8_OID = 20
+
+function parseInt8(value: string): number {
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed)) {
+    throw new RangeError(
+      `Postgres bigint value ${value} is outside the safe JavaScript integer range (±${Number.MAX_SAFE_INTEGER}).`
+    )
   }
-})
+  return parsed
+}
+
+function tangoTypeParser(oid: number, format?: 'text' | 'binary'): unknown {
+  if (oid === PG_INT8_OID && format !== 'binary') {
+    return parseInt8
+  }
+  const parser: unknown =
+    format === undefined ? pgTypes.getTypeParser(oid) : pgTypes.getTypeParser(oid, format)
+  return parser
+}
+
+/**
+ * Per-pool type parsers (never `pg.types.setTypeParser`, which mutates
+ * process-global state). `int8` — what `COUNT(*)` returns — comes back as a
+ * string by default; Tango's row types say `number`, so parse it, refusing
+ * values a JS number cannot represent exactly.
+ */
+const PG_TYPES: NonNullable<PgPoolConfig['types']> = {
+  getTypeParser: tangoTypeParser as typeof pgTypes.getTypeParser
+}
+
+/**
+ * Build a real PostgreSQL connection backed by a `pg` pool.
+ *
+ * Every query is sent as an unnamed extended-protocol statement (Kysely never
+ * names them), and nothing sets session state, so the connection works through
+ * transaction-mode poolers such as PgBouncer (DESIGN_PRINCIPLES.md P5).
+ */
+export function createPostgresConnection(
+  config: PostgresConnectionConfig
+): Kysely<LooseDatabase> {
+  const pool = new PgPool({
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    password: config.password,
+    database: config.database,
+    ...(config.ssl === undefined ? {} : { ssl: { rejectUnauthorized: config.ssl.rejectUnauthorized } }),
+    ...(config.connectionLimit === undefined ? {} : { max: config.connectionLimit }),
+    types: PG_TYPES
+  })
+  return new Kysely<LooseDatabase>({
+    dialect: new PostgresDialect({ pool })
+  })
+}
+
+/**
+ * Build a connection for whichever dialect `config` names. This is what
+ * `databaseFromEnv()` (server) and the CLI use, so a project switches databases
+ * by changing its URL, not its code.
+ */
+export function createConnection(config: DatabaseConnectionConfig): Kysely<LooseDatabase> {
+  if (config.dialect === 'postgres') {
+    return createPostgresConnection(config)
+  }
+  return createMysqlConnection({
+    host: config.host,
+    port: config.port,
+    user: config.user,
+    password: config.password,
+    database: config.database,
+    ...(config.ssl === undefined ? {} : { ssl: config.ssl }),
+    ...(config.connectionLimit === undefined ? {} : { connectionLimit: config.connectionLimit })
+  })
+}

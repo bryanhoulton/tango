@@ -1,7 +1,7 @@
 {
   "name": "@tango-ts/orm",
   "version": "0.9.0",
-  "description": "Tango ORM: declarative models, managers, lazy querysets, Django-style lookups, compiled to Kysely (MySQL).",
+  "description": "Tango ORM: declarative models, managers, lazy querysets, Django-style lookups, compiled to Kysely (MySQL and PostgreSQL).",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -23,9 +23,13 @@
   },
   "dependencies": {
     "kysely": "^0.29.2",
-    "mysql2": "^3.22.5"
+    "mysql2": "^3.22.5",
+    "pg": "^8.23.1"
   },
   "peerDependencies": {
     "@tango-ts/core-types": "*"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }

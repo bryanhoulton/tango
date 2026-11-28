@@ -9,7 +9,7 @@ talking about a specific package.
 Tango exists for developers who want the Django + DRF way of building APIs:
 declare a model, derive validation and serialization from that model, register a
 viewset, and get typed CRUD endpoints without rewriting the same shape in five
-places. The core is TypeScript-first, MySQL/PlanetScale-oriented, and built around
+places. The core is TypeScript-first, runs on MySQL/PlanetScale or PostgreSQL, and is built around
 Web-standard `Request` / `Response` handlers, so the same app runs locally, in a
 container, or serverless on Vercel without changes.
 
@@ -66,14 +66,15 @@ the root routes, a list of apps, and the database connection:
 
 ```ts
 import { addOpenApiRoute } from '@tango-ts/openapi'
-import { defineProject, mysqlFromEnv } from '@tango-ts/server'
+import { databaseFromEnv, defineProject } from '@tango-ts/server'
 
 import { app as coreApp } from './apps/core/app.js'
 import { routes } from './routes.js'
 
 export const project = defineProject({
   name: 'shop',
-  database: mysqlFromEnv({ projectName: 'shop' }),
+  // MySQL or PostgreSQL, picked by TANGO_DATABASE_URL's scheme.
+  database: databaseFromEnv({ projectName: 'shop' }),
   routes,
   apps: [coreApp]
 })
@@ -187,9 +188,13 @@ yarn makemigrations
 yarn migrate
 ```
 
-By default, `mysqlFromEnv()` reads `TANGO_DB_HOST`, `TANGO_DB_PORT`,
-`TANGO_DB_USER`, `TANGO_DB_PASSWORD`, and `TANGO_DB_NAME`. If `TANGO_DB_NAME` is
+By default, `databaseFromEnv()` reads `TANGO_DATABASE_URL` (`mysql://...` or
+`postgres://...`; the scheme picks the database) or `TANGO_DB_HOST`,
+`TANGO_DB_PORT`, `TANGO_DB_USER`, `TANGO_DB_PASSWORD`, `TANGO_DB_NAME`, and
+`TANGO_DB_DIALECT` (`mysql`, the default, or `postgres`). If `TANGO_DB_NAME` is
 not set, the generated project derives a database name from the project name.
+Models and migrations are dialect-neutral: the same migration files apply to
+either database.
 
 Start the app and try the resource:
 
@@ -217,7 +222,7 @@ import { app as billingApp } from './apps/billing/app.js'
 
 export const project = defineProject({
   name: 'shop',
-  database: mysqlFromEnv({ projectName: 'shop' }),
+  database: databaseFromEnv({ projectName: 'shop' }),
   routes,
   apps: [coreApp, billingApp]
 })
@@ -304,14 +309,17 @@ export default vercelHandler(project)
 Deploying is two commands from the project directory:
 
 ```sh
-vercel env add TANGO_DATABASE_URL   # mysql://user:pass@host:3306/db?ssl=true
+vercel env add TANGO_DATABASE_URL   # mysql://...?ssl=true or postgres://...?sslmode=require
 vercel deploy
 ```
 
 Things to know:
 
 - **Node.js runtime only.** The Edge runtime is unsupported until an HTTP
-  database driver lands (mysql2 needs TCP sockets).
+  database driver lands (mysql2 and pg need TCP sockets).
+- **PostgreSQL behind PgBouncer works as-is.** Tango sends only unnamed
+  statements and keeps no session state, so transaction-mode poolers
+  (PlanetScale Postgres, Supabase, Neon's pooler) need no extra settings.
 - **Pooling:** on Vercel the connection pool defaults to 1 connection per warm
   instance (tune with `TANGO_DB_POOL_SIZE`). Each warm instance holds its own
   pool, so prefer a database that tolerates many connections (PlanetScale, or
@@ -338,8 +346,9 @@ Railway, Render, Fly.io, ECS, etc. The release pipeline:
    database pool on shutdown.
 
 Database settings come from `TANGO_DB_*` variables or a single
-`TANGO_DATABASE_URL` (`mysql://user:pass@host:3306/db?ssl=true`). TLS is
-enabled with `TANGO_DB_SSL=true`. When `NODE_ENV=production`, missing database
+`TANGO_DATABASE_URL` (`mysql://user:pass@host:3306/db?ssl=true` or
+`postgres://user:pass@host:5432/db?sslmode=require`). TLS is enabled with
+`TANGO_DB_SSL=true` (or `sslmode` in a Postgres URL). When `NODE_ENV=production`, missing database
 configuration fails at startup instead of falling back to development defaults.
 
 Production middleware (request logging with request IDs, security headers,

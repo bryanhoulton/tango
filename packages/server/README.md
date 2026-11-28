@@ -5,7 +5,7 @@
 Declarative server entrypoint helpers for Tango apps. This package owns the
 user-facing app declaration (`defineApp`), hides the low-level
 `withConnection(db, () => router.handle(request))` wiring behind `defineServer`, and
-provides `mysqlFromEnv()` for local/dev defaults. It does not own HTTP adapters,
+provides `databaseFromEnv()` (MySQL or PostgreSQL) and `mysqlFromEnv()` for local/dev defaults. It does not own HTTP adapters,
 routing, views, ORM behavior, or migrations.
 
 ## What it responds to
@@ -32,6 +32,10 @@ routing, views, ORM behavior, or migrations.
   `ctx.user`. Invalid credentials short-circuit with a 401; absent credentials
   proceed unauthenticated. Viewsets and `apiView` routes may declare their own
   `authentication` to override.
+- `databaseFromEnv()` -> MySQL **or PostgreSQL** connection; the dialect comes from
+  the `TANGO_DATABASE_URL`/`DATABASE_URL` scheme (`mysql://`, `postgres://`,
+  `postgresql://`), else `TANGO_DB_DIALECT`, else MySQL. Same TLS, pool-size, and
+  fail-loud-in-production rules as below. This is what generated projects use.
 - `mysqlFromEnv()` -> MySQL connection from `TANGO_DB_*` env vars or
   `TANGO_DATABASE_URL`/`DATABASE_URL`, with TLS (`TANGO_DB_SSL`) and pool sizing
   (`TANGO_DB_POOL_SIZE`). Refuses development defaults when `NODE_ENV=production`.

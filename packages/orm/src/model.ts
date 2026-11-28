@@ -9,7 +9,10 @@ import type {
   SelectRelatedResult
 } from '@tango-ts/core-types'
 
+import { sql } from 'kysely'
+
 import { getConnection } from './connection.js'
+import { dialectOf } from './dialect.js'
 import { Field } from './fields.js'
 import { QuerySet } from './queryset.js'
 import { Relation } from './relations.js'
@@ -52,6 +55,7 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
   private readonly pkColumn: string | undefined
   private readonly pkAutoIncrement: boolean
   private readonly relations: readonly RelationSpec[]
+  private readonly autoNowColumns: readonly string[]
 
   constructor(
     private readonly tableName: string,
@@ -61,11 +65,15 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
     let pk: string | undefined
     let auto = false
     const relations: RelationSpec[] = []
+    const autoNow: string[] = []
     for (const [name, field] of Object.entries(fields)) {
       const { spec } = field as Field
       if (spec.primaryKey) {
         pk = name
         auto = spec.autoIncrement
+      }
+      if (spec.autoNow === true) {
+        autoNow.push(name)
       }
       if (spec.references !== undefined) {
         relations.push({
@@ -92,6 +100,7 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
     this.pkColumn = pk
     this.pkAutoIncrement = auto
     this.relations = relations
+    this.autoNowColumns = autoNow
   }
 
   all(): QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>> {
@@ -136,6 +145,17 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
 
   async create(data: InferInsert<F>): Promise<InferSelect<F>> {
     const db = getConnection()
+    if (dialectOf(db) === 'postgres') {
+      // One round trip: Postgres hands back the stored row (defaults,
+      // identity values, and all) via RETURNING.
+      const row = await db
+        .insertInto(this.tableName)
+        .values(data)
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      return row as InferSelect<F>
+    }
+
     const result = await db
       .insertInto(this.tableName)
       .values(data)
@@ -172,7 +192,7 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
     data: InferUpdate<F>
   ): Promise<InferSelect<F>> {
     const db = getConnection()
-    let query = db.updateTable(this.tableName).set(data)
+    let query = db.updateTable(this.tableName).set(this.withAutoNow(db, data))
     for (const [key, value] of Object.entries(lookups as Record<string, unknown>)) {
       if (key.includes('__')) {
         throw new Error('Manager.update currently supports exact lookups only.')
@@ -181,6 +201,27 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
     }
     await query.execute()
     return this.get(lookups)
+  }
+
+  /**
+   * `autoNow` columns are refreshed on every update. MySQL does it in the
+   * column DDL (`ON UPDATE CURRENT_TIMESTAMP`); Postgres has no such clause,
+   * so the ORM sets them — unless the caller supplied a value explicitly.
+   */
+  private withAutoNow(
+    db: ReturnType<typeof getConnection>,
+    data: InferUpdate<F>
+  ): Record<string, unknown> {
+    const values: Record<string, unknown> = { ...(data as Record<string, unknown>) }
+    if (dialectOf(db) !== 'postgres') {
+      return values
+    }
+    for (const column of this.autoNowColumns) {
+      if (!(column in values)) {
+        values[column] = sql`current_timestamp`
+      }
+    }
+    return values
   }
 
   async delete(lookups: Lookups<F, R>): Promise<void> {

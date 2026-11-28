@@ -23,6 +23,11 @@ rendering, ORM behavior, or adapter internals.
 - `makemigrations(...)` — builds the current model snapshot, diffs from the latest
   source migration snapshot, and writes a typed TS migration file.
 - `checkMigrations(...)` — fails when models changed without a migration.
+- `ensureDatabase(config)` — dialect-aware: MySQL delegates to
+  `ensureMysqlDatabase`; PostgreSQL checks `pg_database` from the `postgres`
+  maintenance database and creates the target when missing, tolerating servers
+  (managed Postgres, PgBouncer) that refuse this when the target is reachable.
+  `tango migrate` uses this.
 - `ensureMysqlDatabase(...)` — creates the configured MySQL database when the
   server connection succeeds but the database does not exist yet. Carries the
   configured TLS settings, and tolerates managed MySQL that forbids
@@ -45,6 +50,9 @@ rendering, ORM behavior, or adapter internals.
   `vercel.json`). Dotfiles are stored as `__DOT__name` in the template because
   npm mangles real dotfiles when packing.
 - `startApp(...)` — copies the default app template to a target directory.
+- `databaseConnectionOptionsFromEnv(...)` — delegates to the ORM's
+  `databaseConfigFromEnv` (dialect from the URL scheme / `TANGO_DB_DIALECT`);
+  `migrate` and `createsuperuser` use it, so both work on MySQL and PostgreSQL.
 - `mysqlConnectionOptionsFromEnv(...)` — delegates to the ORM's
   `mysqlConfigFromEnv`, sharing URL/TLS/fail-loud-in-production resolution with
   `mysqlFromEnv`.
