@@ -22,12 +22,15 @@ type NormOp = Record<string, unknown>
 
 const TAG: Record<ColumnType, string> = {
   int: 'int',
+  bigint: 'bigint',
   float: 'float',
   varchar: 'varchar',
   text: 'text',
   boolean: 'bool',
   datetime: 'datetime',
-  date: 'date'
+  date: 'date',
+  json: 'json',
+  uuid: 'uuid'
 }
 
 function normColumn(c: ColumnSnapshot): NormOp {

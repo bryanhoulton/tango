@@ -1,7 +1,20 @@
 import { defineConfig } from 'vitest/config'
 
-// Integration tests run against a REAL MySQL (see docker-compose.yml).
-// Per project policy these NEVER skip when the DB is missing — they fail loudly.
+// Integration tests run against REAL databases (see docker-compose.yml): every
+// suite runs once per database project below, parameterized through
+// TANGO_TEST_DATABASE_URL (test/database.ts) — never forked per dialect.
+// Per project policy these NEVER skip when a DB is missing — they fail loudly.
+// Run one database with `--project mysql|postgres|pgbouncer`.
+const DATABASES: Readonly<Record<string, string>> = {
+  mysql: process.env.TANGO_TEST_MYSQL_URL ?? 'mysql://root:tango@127.0.0.1:3307/tango_test',
+  postgres:
+    process.env.TANGO_TEST_POSTGRES_URL ?? 'postgres://postgres:tango@127.0.0.1:5433/tango_test',
+  // Postgres through PgBouncer in transaction mode: proves the ORM never
+  // relies on session state or named prepared statements.
+  pgbouncer:
+    process.env.TANGO_TEST_PGBOUNCER_URL ?? 'postgres://postgres:tango@127.0.0.1:6433/tango_test'
+}
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -27,7 +40,12 @@ export default defineConfig({
     // A real DB connection + schema setup needs more than the 5s default.
     testTimeout: 30_000,
     hookTimeout: 60_000,
-    // MySQL state is shared; run integration files serially to avoid races.
-    fileParallelism: false
+    // Database state is shared (postgres and pgbouncer are the same server);
+    // run integration files serially to avoid races.
+    fileParallelism: false,
+    projects: Object.entries(DATABASES).map(([name, url]) => ({
+      extends: true,
+      test: { name, env: { TANGO_TEST_DATABASE_URL: url } }
+    }))
   }
 })

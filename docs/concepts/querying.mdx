@@ -4,8 +4,8 @@ description: "The manager and lazy QuerySet: Django's ORM query API, fully typed
 ---
 
 Every model carries a manager at `Model.objects` with a Django-style API. The
-ORM compiles queries to SQL via Kysely for MySQL — building a query never
-executes it.
+ORM compiles queries to SQL via Kysely for MySQL or PostgreSQL. Building a
+query never executes it.
 
 ## Manager methods
 
@@ -23,6 +23,40 @@ await Post.objects.delete({ id: 1 })
 
 All inputs are inferred from the model: `create` takes `InferInsert`, filters
 take `Lookups` — wrong field names or value types fail to compile.
+
+`Post.objects.update(lookups, values)` is a single-row convenience: it updates
+the rows matching exact lookups and returns the refreshed row, raising
+`DoesNotExist` if none match. It is not Django's `Model.objects.update()`.
+
+## Bulk updates and optimistic concurrency
+
+`QuerySet.update(values)` is Django's `QuerySet.update()`: one `UPDATE`
+statement over everything the QuerySet matches. It returns the number of
+**matched** rows and loads none:
+
+```ts
+const delivered = await Outbox.objects
+  .filter({ deliveredAt__isnull: true })
+  .update({ deliveredAt: new Date() })
+```
+
+The count makes an optimistic version check a single statement. `0` means
+another writer got there first:
+
+```ts
+await atomic(async () => {
+  const updated = await City.objects
+    .filter({ id: cityId, version: expectedVersion })
+    .update({ doc, version: expectedVersion + 1 })
+  if (updated === 0) throw new VersionConflictError(cityId)
+  await CityLog.objects.create({ cityId, seq, events, appliedAt: new Date() })
+})
+```
+
+Rows whose values do not change still count, as in Django (MySQL connections
+use `CLIENT_FOUND_ROWS`). `autoNow` fields are refreshed. As in Django, a
+sliced QuerySet (`limit` / `offset`) cannot be updated. Filters on related
+models (`author__name`) are not supported in `update()` yet.
 
 ## Lazy, immutable QuerySets
 

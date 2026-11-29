@@ -1,8 +1,9 @@
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTables, createTestConnection, testDialect } from '../../../test/database.js'
+
 import {
-  createMysqlConnection,
   f,
   model,
   withConnection,
@@ -76,22 +77,9 @@ async function handleOrdered(request: Request): Promise<Response> {
 }
 
 beforeAll(async () => {
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists viewset_feature_users`.execute(db)
-  await sql`
-    create table viewset_feature_users (
-      id int primary key auto_increment,
-      email varchar(255) not null unique,
-      age int null,
-      name varchar(255) not null
-    )
-  `.execute(db)
+  await createTables(db, testDialect(), [User])
   await sql`
     insert into viewset_feature_users (email, age, name) values
       ('ada@example.com', 36, 'Ada'),

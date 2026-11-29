@@ -377,9 +377,13 @@ yarn build
 yarn typecheck
 yarn lint
 yarn test
-yarn db:up
-yarn test:integration
+yarn db:up            # MySQL, PostgreSQL, and PgBouncer (docker-compose.yml)
+yarn test:integration # every integration suite, once per database
 ```
+
+Integration suites are parameterized over the supported databases (see
+[`test/README.md`](./test/README.md)): `yarn test:integration --project postgres`
+runs one database (`mysql`, `postgres`, or `pgbouncer`).
 
 Read [`DESIGN_PRINCIPLES.md`](./DESIGN_PRINCIPLES.md) before contributing. It is
 the project constitution: strict types, no `any`, serverless-first behavior,

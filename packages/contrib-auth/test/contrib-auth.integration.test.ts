@@ -1,11 +1,12 @@
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTestConnection } from '../../../test/database.js'
+
 import { IsAdminUser, IsAuthenticated } from '@tango-ts/auth'
 import { migrateApp } from '@tango-ts/cli'
 import { jsonResponse } from '@tango-ts/http'
 import {
-  createMysqlConnection,
   withConnection,
   type LooseDatabase
 } from '@tango-ts/orm'
@@ -79,13 +80,7 @@ async function loginToken(email: string, password: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists auth_tokens`.execute(db)
   await sql`drop table if exists auth_users`.execute(db)
   await sql`

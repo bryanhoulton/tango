@@ -3,6 +3,7 @@ import type { Fields } from '@tango-ts/core-types'
 export interface AnyModel {
   readonly tableName: string
   readonly fields: Fields
+  readonly uniqueTogether?: readonly (readonly string[])[]
 }
 
 export interface TangoAppConfig {

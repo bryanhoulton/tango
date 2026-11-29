@@ -4,6 +4,8 @@ import { Field, type ColumnType } from '@tango-ts/orm'
 export interface SnapshotModel {
   readonly tableName: string
   readonly fields: Fields
+  /** Multi-column unique constraints (`model(..., { uniqueTogether })`). */
+  readonly uniqueTogether?: readonly (readonly string[])[]
 }
 
 /** A normalized, serializable description of one column. */
@@ -20,6 +22,8 @@ export interface ColumnSnapshot {
   /** Present only when true — keeps snapshots stable for columns that don't use it. */
   autoNow?: boolean
   autoNowAdd?: boolean
+  /** `uuid` columns: database-generated random value. Present only when true. */
+  defaultRandom?: boolean
 }
 
 /** A normalized single-column foreign key constraint. */
@@ -75,6 +79,9 @@ function columnFromField(name: string, field: Field): ColumnSnapshot {
   if (spec.autoNowAdd === true) {
     column.autoNowAdd = true
   }
+  if (spec.defaultRandom === true) {
+    column.defaultRandom = true
+  }
   return column
 }
 
@@ -111,6 +118,17 @@ export function buildTableSnapshot(model: SnapshotModel): TableSnapshot {
         fk.onDelete = reference.onDelete
       }
       foreignKeys.push(fk)
+    }
+  }
+
+  // Groups compare as sets of columns, so a group that repeats a column-level
+  // unique (or another group) yields one constraint, not a duplicate.
+  const seenUniques = new Set(uniques.map((group) => [...group].sort().join(',')))
+  for (const group of model.uniqueTogether ?? []) {
+    const key = [...group].sort().join(',')
+    if (!seenUniques.has(key)) {
+      seenUniques.add(key)
+      uniques.push([...group])
     }
   }
 

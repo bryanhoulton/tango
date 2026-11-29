@@ -18,6 +18,11 @@ application runs at **deploy time**, never per request.
 ## Functionality
 
 - `buildSnapshot(models)` / `buildTableSnapshot(model)` / `emptySnapshot()`.
+- `buildTableSnapshot` includes `uniqueTogether` groups in `uniques` (deduplicated
+  against column-level `unique()`), and resolves foreign-key column types from the
+  referenced column. Column types include `bigint`, `json` (Postgres `jsonb`), and
+  `uuid` (MySQL `char(36)`), with `defaultRandom` and JSON defaults rendered as
+  expression defaults.
 - `Operation` IR: `createTable`, `dropTable`, `renameTable`, `addColumn`, `dropColumn`,
   `alterColumn`, `renameColumn`, `addUnique`, `dropUnique`, `runSql` (escape hatch).
 - `diffSnapshots(from, to, { renames })` — deterministic, ordered autodetector.
@@ -61,5 +66,6 @@ Everything re-exported from `src/index.ts`.
   `MigrationAutodetector` (via `uv run` + Django) and compared. Fails loudly if uv or
   Django is unavailable — it never skips.
 - Integration (`test/executor.integration.test.ts`): the round-trip keystone — apply to
-  real MySQL, `introspectSchema`, and assert the live schema equals the target snapshot;
-  plus idempotency and rollback.
+  each real database (MySQL, PostgreSQL, PostgreSQL via PgBouncer), `introspectSchema`,
+  and assert the live schema equals the target snapshot; plus idempotency and rollback.
+- Unit (`test/postgres.test.ts`): exact forward/reverse PostgreSQL DDL per operation.

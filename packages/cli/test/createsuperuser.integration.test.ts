@@ -1,9 +1,10 @@
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTestConnection, testDatabaseUrl } from '../../../test/database.js'
+
 import { authenticateUser, User } from '@tango-ts/contrib-auth'
 import {
-  createMysqlConnection,
   withConnection,
   type LooseDatabase
 } from '@tango-ts/orm'
@@ -16,19 +17,9 @@ let db: Kysely<LooseDatabase>
 beforeAll(async () => {
   // `createSuperuserCommand` resolves its connection from the environment,
   // exactly like the real `tango createsuperuser` invocation.
-  process.env.TANGO_DB_HOST = process.env.TANGO_DB_HOST ?? '127.0.0.1'
-  process.env.TANGO_DB_PORT = process.env.TANGO_DB_PORT ?? '3307'
-  process.env.TANGO_DB_USER = process.env.TANGO_DB_USER ?? 'root'
-  process.env.TANGO_DB_PASSWORD = process.env.TANGO_DB_PASSWORD ?? 'tango'
-  process.env.TANGO_DB_NAME = process.env.TANGO_DB_NAME ?? 'tango_test'
+  process.env.TANGO_DATABASE_URL = testDatabaseUrl()
 
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST,
-    port: Number(process.env.TANGO_DB_PORT),
-    user: process.env.TANGO_DB_USER,
-    password: process.env.TANGO_DB_PASSWORD,
-    database: process.env.TANGO_DB_NAME
-  })
+  db = createTestConnection()
   await sql`drop table if exists auth_tokens`.execute(db)
   await sql`drop table if exists auth_users`.execute(db)
   await sql`

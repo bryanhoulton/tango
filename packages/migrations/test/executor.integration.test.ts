@@ -1,7 +1,9 @@
-import { createMysqlConnection, f, model } from '@tango-ts/orm'
+import { f, model } from '@tango-ts/orm'
 import type { LooseDatabase } from '@tango-ts/orm'
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { createTestConnection, testDialect } from '../../../test/database.js'
 
 import {
   appliedMigrations,
@@ -83,17 +85,11 @@ function project(
 let db: Kysely<LooseDatabase>
 
 beforeAll(async () => {
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists posts`.execute(db)
   await sql`drop table if exists authors`.execute(db)
   await sql`drop table if exists users`.execute(db)
-  await sql`drop table if exists \`tango_migrations\``.execute(db)
+  await sql`drop table if exists tango_migrations`.execute(db)
 })
 
 afterAll(async () => {
@@ -101,12 +97,12 @@ afterAll(async () => {
     await sql`drop table if exists posts`.execute(db)
     await sql`drop table if exists authors`.execute(db)
     await sql`drop table if exists users`.execute(db)
-    await sql`drop table if exists \`tango_migrations\``.execute(db)
+    await sql`drop table if exists tango_migrations`.execute(db)
     await db.destroy()
   }
 })
 
-describe('migrate against a real MySQL (round-trip)', () => {
+describe(`migrate against a real ${testDialect()} (round-trip)`, () => {
   it('applies a migration and the live schema matches the models', async () => {
     const applied = await migrate(db, [initMigration])
     expect(applied).toEqual(['0001_init'])
@@ -139,11 +135,11 @@ describe('migrate against a real MySQL (round-trip)', () => {
   })
 })
 
-describe('foreign-key migrations against a real MySQL', () => {
+describe(`foreign-key migrations against a real ${testDialect()}`, () => {
   it('applies tables plus FK, and introspection sees the constraint', async () => {
     await sql`drop table if exists posts`.execute(db)
     await sql`drop table if exists authors`.execute(db)
-    await sql`drop table if exists \`tango_migrations\``.execute(db)
+    await sql`drop table if exists tango_migrations`.execute(db)
 
     const Author = model('authors', {
       id: f.int().primaryKey().autoIncrement()

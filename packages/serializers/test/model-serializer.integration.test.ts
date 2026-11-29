@@ -1,8 +1,9 @@
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTables, createTestConnection, testDialect } from '../../../test/database.js'
+
 import {
-  createMysqlConnection,
   f,
   model,
   withConnection,
@@ -60,47 +61,12 @@ const PostSerializer = modelSerializer(Post, {
 let db: Kysely<LooseDatabase>
 
 beforeAll(async () => {
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists serializer_posts`.execute(db)
   await sql`drop table if exists serializer_authors`.execute(db)
   await sql`drop table if exists serializer_users`.execute(db)
   await sql`drop table if exists serializer_events`.execute(db)
-  await sql`
-    create table serializer_users (
-      id int primary key auto_increment,
-      email varchar(255) not null unique,
-      age int null,
-      name varchar(255) not null
-    )
-  `.execute(db)
-  await sql`
-    create table serializer_events (
-      id int primary key auto_increment,
-      startsAt datetime not null,
-      day date not null
-    )
-  `.execute(db)
-  await sql`
-    create table serializer_authors (
-      id int primary key auto_increment,
-      name varchar(255) not null,
-      email varchar(255) not null
-    )
-  `.execute(db)
-  await sql`
-    create table serializer_posts (
-      id int primary key auto_increment,
-      title varchar(255) not null,
-      authorId int not null,
-      foreign key (authorId) references serializer_authors(id)
-    )
-  `.execute(db)
+  await createTables(db, testDialect(), [User, Event, Author, Post])
 })
 
 afterAll(async () => {

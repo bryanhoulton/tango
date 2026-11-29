@@ -163,6 +163,7 @@ export function FieldInput(props: FieldInputProps) {
         </div>
       )
     case 'int':
+    case 'bigint':
     case 'float':
       return (
         <TextInput
@@ -173,6 +174,17 @@ export function FieldInput(props: FieldInputProps) {
           error={error}
           value={value === null || value === undefined ? '' : stringify(value)}
           onChange={(text) => onChange(text === '' ? null : Number(text))}
+        />
+      )
+    case 'json':
+      return (
+        <TextArea
+          label={fieldLabel(field)}
+          rows={8}
+          disabled
+          error={error}
+          value={value === null || value === undefined ? '' : JSON.stringify(value, null, 2)}
+          onChange={() => undefined}
         />
       )
     case 'text':
@@ -209,6 +221,7 @@ export function FieldInput(props: FieldInputProps) {
         />
       )
     case 'varchar':
+    case 'uuid':
       return (
         <TextInput
           label={fieldLabel(field)}

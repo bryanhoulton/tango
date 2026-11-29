@@ -94,6 +94,13 @@ function fieldSchema(field: Field, readOnly: boolean): SchemaObject {
   const base: SchemaObject =
     field.spec.columnType === 'int'
       ? { type: withNull('integer') }
+      : field.spec.columnType === 'bigint'
+        ? { type: withNull('integer'), format: 'int64' }
+      : field.spec.columnType === 'uuid'
+        ? { type: withNull('string'), format: 'uuid' }
+      : // Any JSON value: the empty schema (nullability included).
+        field.spec.columnType === 'json'
+        ? {}
       : field.spec.columnType === 'float'
         ? { type: withNull('number') }
         : field.spec.columnType === 'boolean'

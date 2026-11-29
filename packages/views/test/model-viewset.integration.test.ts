@@ -1,8 +1,9 @@
 import { sql, type Kysely } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { createTables, createTestConnection, testDialect } from '../../../test/database.js'
+
 import {
-  createMysqlConnection,
   f,
   model,
   withConnection,
@@ -83,39 +84,11 @@ async function handle(request: Request): Promise<Response> {
 }
 
 beforeAll(async () => {
-  db = createMysqlConnection({
-    host: process.env.TANGO_DB_HOST ?? '127.0.0.1',
-    port: Number(process.env.TANGO_DB_PORT ?? 3307),
-    user: process.env.TANGO_DB_USER ?? 'root',
-    password: process.env.TANGO_DB_PASSWORD ?? 'tango',
-    database: process.env.TANGO_DB_NAME ?? 'tango_test'
-  })
+  db = createTestConnection()
   await sql`drop table if exists viewset_posts`.execute(db)
   await sql`drop table if exists viewset_authors`.execute(db)
   await sql`drop table if exists viewset_users`.execute(db)
-  await sql`
-    create table viewset_users (
-      id int primary key auto_increment,
-      email varchar(255) not null unique,
-      age int null,
-      name varchar(255) not null
-    )
-  `.execute(db)
-  await sql`
-    create table viewset_authors (
-      id int primary key auto_increment,
-      name varchar(255) not null,
-      email varchar(255) not null
-    )
-  `.execute(db)
-  await sql`
-    create table viewset_posts (
-      id int primary key auto_increment,
-      title varchar(255) not null,
-      authorId int not null,
-      foreign key (authorId) references viewset_authors(id)
-    )
-  `.execute(db)
+  await createTables(db, testDialect(), [User, Author, Post])
 })
 
 afterAll(async () => {
