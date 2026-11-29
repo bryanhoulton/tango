@@ -1,5 +1,54 @@
 # @tango-ts/orm
 
+## 0.10.0
+
+### Minor Changes
+
+- 5ed99ab: New field types, multi-column uniques, and Django's `QuerySet.update()`, on MySQL and PostgreSQL.
+
+  - **`f.json<T>()`:**
+    - `jsonb` on Postgres, `JSON` on MySQL.
+    - The inferred row type is `T`.
+    - Values are serialized by the ORM.
+    - `isnull`-only lookups.
+  - **`f.bigint()`:**
+    - Inferred as `number`.
+    - Reads past ±2^53 − 1 (`BIGINT_SAFE_MAX`) throw `RangeError` on both dialects instead of rounding.
+  - **`f.uuid()`:**
+    - `uuid` on Postgres, `char(36)` on MySQL.
+    - `.defaultRandom()` uses the database-generated default (`gen_random_uuid()` / `uuid()`).
+    - Equality-only lookups.
+  - **Foreign keys** take their column type from the column they reference, so a FK to a uuid key is a uuid column.
+  - **Multi-column unique constraints:** `model(name, fields, { uniqueTogether: [['cityId', 'seq']] })`, Django's `unique_together`.
+  - **`QuerySet.update(values)`** returns the number of matched rows (Django's semantics), for bulk updates and optimistic concurrency. `Manager.update(lookups, data)` still returns the refreshed row.
+  - **Other packages:** serializers, views, OpenAPI and the admin handle the new types. The admin shows JSON fields read-only.
+
+- ed41a18: PostgreSQL support alongside MySQL.
+
+  - **Connection:**
+    - `databaseConfigFromEnv()`, `createConnection()` and `createPostgresConnection()` (backed by `pg`) in `@tango-ts/orm`.
+    - `databaseFromEnv()` in `@tango-ts/server`.
+    - The dialect comes from the `TANGO_DATABASE_URL` / `DATABASE_URL` scheme (`mysql://`, `postgres://`, `postgresql://`), `TANGO_DB_DIALECT`, or an explicit `dialect` option.
+    - `mysqlFromEnv()` / `mysqlConfigFromEnv()` are unchanged.
+    - Generated projects now use `databaseFromEnv()`.
+  - **ORM:**
+    - Lookups are dialect-correct (`ILIKE` on Postgres; plain `LIKE` for the case-sensitive lookups).
+    - `create()` uses `RETURNING`.
+    - `autoNow` columns are refreshed on update.
+    - `int8` is parsed to a safe JS number.
+    - `QuerySet.compile(dialect?)` and `dialectOf(db)` are new.
+    - Queries work through PgBouncer in transaction mode.
+  - **Migrations:**
+    - `renderOperation(s)(ops, dialect?)` render Postgres DDL: identity columns, `timestamptz`, native `boolean` and `double precision`.
+    - `introspectSchema` reads Postgres.
+    - The executor runs each Postgres migration in a transaction (`Migration.atomic: false` opts out).
+    - Snapshots stay dialect-neutral, so existing migration files apply to either database.
+  - **CLI:**
+    - `tango migrate` and `createsuperuser` work on Postgres.
+    - `ensureDatabase()` and `databaseConnectionOptionsFromEnv()` are new.
+
+  MySQL output is unchanged.
+
 ## 0.9.0
 
 ### Minor Changes
