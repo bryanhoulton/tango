@@ -15,7 +15,8 @@ TypeScript, optimized to run **serverless**.
 **In scope (v1):**
 
 - **ORM** — models, managers, lazy QuerySets, relations, built on top of
-  [Kysely](https://kysely.dev/) targeting **MySQL / PlanetScale**.
+  [Kysely](https://kysely.dev/) targeting **MySQL / PlanetScale** and
+  **PostgreSQL** (see §2).
 - **Migrations** — `makemigrations` / `migrate`, schema diffing, deploy-time runner.
 - **Admin** — auto-generated admin API + SPA.
 - **Auth** — basic, stateless authentication & permissions.
@@ -36,8 +37,9 @@ TypeScript, optimized to run **serverless**.
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Query builder | **Kysely** | Type-first; we amplify its inference instead of fighting it. |
-| Database | **MySQL / PlanetScale** | PlanetScale's HTTP driver is the key to serverless MySQL. |
-| DB driver | **`@planetscale/database` via `kysely-planetscale`** | Stateless HTTP — no connection pool to exhaust. |
+| Databases | **MySQL / PlanetScale** and **PostgreSQL** (incl. PlanetScale Postgres, behind PgBouncer) | Both are first-class dialects. A project picks one from its connection URL (`mysql://` / `postgres://`); models, migrations, and the DRF layer are written once and run on either. |
+| DB drivers | **Kysely's built-in dialects: `mysql2` (MySQL) and `pg` (PostgreSQL)** | The Kysely dialect is the only seam between Tango and a driver. Each warm instance holds one small, request-scoped pool (one connection on serverless). Stateless HTTP drivers may slot in behind the same seam. |
+| Dialect rule | **One code path, parameterized by dialect — never forked** | Dialect differences (DDL, quoting, `ILIKE`, `RETURNING`, introspection) live in small per-dialect renderers. Every supported dialect passes the same test suites; a feature that cannot work on a dialect is documented as such, never silently diverges. |
 | HTTP contract | **Web-standard `Request` / `Response`** | Runtime-agnostic core; thin per-platform adapters. |
 | Deploy target | **Platform-agnostic adapters** (Vercel / Lambda / Cloudflare / Node) | No lock-in; portability is a CI test. |
 
@@ -117,9 +119,14 @@ This is the Django soul of the project. **Users configure; they do not implement
 
 Every package is built for ephemeral, stateless, per-request execution from day one.
 
-- **No in-process state between requests.** No in-memory caches, no held DB pools,
-  no server-side session memory.
-- **DB access is stateless HTTP** (PlanetScale driver) — never a long-lived pool.
+- **No in-process state between requests.** No in-memory caches, no server-side
+  session memory. The one per-instance resource is the small DB pool below, and
+  it carries no request state.
+- **DB access is request-scoped.** The connection is bound per request
+  (`withConnection`), never held in module state. Pools are per warm instance
+  and sized for serverless (one connection on Vercel by default). Queries must
+  work through transaction-mode poolers such as PgBouncer: no session state,
+  no named prepared statements.
 - **Migrations run at deploy time only** (in CI/CD via the `tango` CLI), *never*
   at request time.
 - **Auth is stateless** (signed tokens / JWT). Sessions, if used, are a pluggable
@@ -152,7 +159,9 @@ Run cheapest → most expensive. Every PR must pass **all** gates; none are skip
 2. **No-`any` / no-unsafe lint** (`eslint.config.mjs`) — enforced in pre-commit and CI.
 3. **Type-level tests** (`expect-type`) — inference is correct; invalid usage fails to compile.
 4. **Unit tests** — pure logic (lookup → SQL, validation, routing).
-5. **Integration tests vs real MySQL** — Dockerized; the ORM's product is its SQL. Never mocked.
+5. **Integration tests vs every supported database** (MySQL and PostgreSQL) — Dockerized;
+   the ORM's product is its SQL. Never mocked. One suite, parameterized by dialect,
+   runs against each database; never a forked copy per dialect.
 6. **Parity tests vs a real Django/DRF reference** — the keystone gate. Objective "is this still Django?".
 7. **Public API snapshot** — `.d.ts` diff; contracts can't change silently.
 8. **Example-app dogfood** — a real app on public APIs, deployed to all serverless targets in CI.
@@ -196,7 +205,8 @@ A task is done only when **all** are true:
 - [ ] Parity test against Django/DRF passes (where an oracle exists).
 - [ ] `tsc --strict` clean; lint clean (**zero `any`**, zero unsafe).
 - [ ] Type-level tests assert both correct inference and that misuse won't compile.
-- [ ] Integration tests run against a real MySQL (no mocks).
+- [ ] Integration tests run against every supported database — real MySQL and
+      real PostgreSQL (no mocks).
 - [ ] Public API snapshot unchanged (or contract change reviewed in its own PR).
 - [ ] The folder's `README.md` is updated to match reality.
 - [ ] PR is small and scoped to a single task.
