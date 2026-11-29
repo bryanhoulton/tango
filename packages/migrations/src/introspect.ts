@@ -46,8 +46,18 @@ function mapMysqlType(dataType: string, columnType: string): ColumnType {
   if (dt === 'tinyint' && columnType.toLowerCase() === 'tinyint(1)') {
     return 'boolean'
   }
-  if (['int', 'tinyint', 'smallint', 'mediumint', 'bigint'].includes(dt)) {
+  if (dt === 'bigint') {
+    return 'bigint'
+  }
+  if (['int', 'tinyint', 'smallint', 'mediumint'].includes(dt)) {
     return 'int'
+  }
+  if (dt === 'json') {
+    return 'json'
+  }
+  // Tango renders f.uuid() as char(36) on MySQL; it never emits char otherwise.
+  if (dt === 'char' && columnType.toLowerCase() === 'char(36)') {
+    return 'uuid'
   }
   if (['double', 'float', 'decimal'].includes(dt)) {
     return 'float'
@@ -73,8 +83,14 @@ function mapPostgresType(dataType: string, udtName: string): ColumnType {
   switch (dataType.toLowerCase()) {
     case 'integer':
     case 'smallint':
-    case 'bigint':
       return 'int'
+    case 'bigint':
+      return 'bigint'
+    case 'jsonb':
+    case 'json':
+      return 'json'
+    case 'uuid':
+      return 'uuid'
     case 'double precision':
     case 'real':
     case 'numeric':

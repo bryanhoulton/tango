@@ -1,13 +1,14 @@
-export { f, Field } from './fields.js'
+export { BIGINT_SAFE_MAX, f, Field } from './fields.js'
 export type {
   ColumnType,
+  JsonValue,
   FieldSpec,
   ReferenceSpec,
   ReferenceTarget,
   ReferentialAction
 } from './fields.js'
 export { model, Manager, relationNameFor } from './model.js'
-export type { Model, ModelOptions, RelationSpec } from './model.js'
+export type { Model, ModelOptions, RelationSpec, UniqueTogether } from './model.js'
 export { r, Relation } from './relations.js'
 export type { HasManySpec, RelationMap, RelationTarget } from './relations.js'
 export { defineApp } from './registry.js'
@@ -48,5 +49,6 @@ export type {
   InferInsert,
   InferSelect,
   InferUpdate,
+  LookupKind,
   Lookups
 } from '@tango-ts/core-types'

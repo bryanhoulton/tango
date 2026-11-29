@@ -3,6 +3,7 @@ import type {
   FieldDef,
   Fields,
   FieldValue,
+  LookupKind,
   RelationDef,
   Relations
 } from './field-def.js'
@@ -73,12 +74,29 @@ type OrderLookups<K extends string, V> = {
   [P in `${K}__gt` | `${K}__gte` | `${K}__lt` | `${K}__lte`]?: V
 }
 
-type FieldLookups<K extends string, F extends AnyFieldDef> = CommonLookups<
+/** Only `isnull` — a JSON document is not compared by SQL lookups. */
+type JsonLookups<K extends string> = {
+  [P in `${K}__isnull`]?: boolean
+}
+
+/** The field's declared `LookupKind` (`scalar` when it carries no marker). */
+type KindOf<F> = F extends { readonly __lookupKind: infer Kind extends LookupKind }
+  ? Kind
+  : 'scalar'
+
+type ScalarLookups<K extends string, F extends AnyFieldDef> = CommonLookups<
   K,
   Base<F>
 > &
   (Base<F> extends string ? StringLookups<K, Base<F>> : object) &
   (Base<F> extends number | Date ? OrderLookups<K, Base<F>> : object)
+
+type FieldLookups<K extends string, F extends AnyFieldDef> =
+  KindOf<F> extends 'json'
+    ? JsonLookups<K>
+    : KindOf<F> extends 'uuid'
+      ? CommonLookups<K, Base<F>>
+      : ScalarLookups<K, F>
 
 /**
  * The logical relation name a FK column exposes: the column name with its FK

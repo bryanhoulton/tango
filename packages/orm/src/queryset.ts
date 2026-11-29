@@ -17,6 +17,7 @@ import { DoesNotExist, MultipleObjectsReturned } from './errors.js'
 import { Field } from './fields.js'
 import type { RelationSpec } from './model.js'
 import { Relation } from './relations.js'
+import { EMPTY_META, toDatabaseValues, withAutoNow, type ModelMeta } from './values.js'
 
 /** Lookup suffixes we understand. The trailing `__suffix` of a key selects one. */
 const OPERATORS: ReadonlySet<string> = new Set([
@@ -268,24 +269,26 @@ function resolveCompileDialect(dialect: DatabaseDialect | undefined): DatabaseDi
  * QuerySet is awaited (it is a thenable), `.fetch()`-ed, or `.get()`-ed. Chaining
  * `filter`/`exclude` returns a new QuerySet (DESIGN_PRINCIPLES.md: lazy + immutable).
  *
- * `Row` is the inferred select shape; `Lk` is the inferred lookup shape. Both come
- * from the model definition — no hand-written types.
+ * `Row` is the inferred select shape; `Lk` is the inferred lookup shape; `Upd` is
+ * the inferred update shape. All come from the model definition — no
+ * hand-written types.
  */
-export class QuerySet<Row, Lk, Selectable extends string = never>
+export class QuerySet<Row, Lk, Selectable extends string = never, Upd = never>
   implements PromiseLike<Row[]>
 {
   constructor(
     private readonly tableName: string,
     private readonly relations: readonly RelationSpec[] = [],
-    private readonly state: QuerySetState = EMPTY_STATE
+    private readonly state: QuerySetState = EMPTY_STATE,
+    private readonly meta: ModelMeta = EMPTY_META
   ) {}
 
   private withState(changes: Partial<QuerySetState>): QuerySetState {
     return { ...this.state, ...changes }
   }
 
-  filter(lookups: Lk): QuerySet<Row, Lk, Selectable> {
-    return new QuerySet<Row, Lk, Selectable>(
+  filter(lookups: Lk): QuerySet<Row, Lk, Selectable, Upd> {
+    return new QuerySet<Row, Lk, Selectable, Upd>(
       this.tableName,
       this.relations,
       this.withState({
@@ -293,12 +296,13 @@ export class QuerySet<Row, Lk, Selectable extends string = never>
           ...this.state.clauses,
           { lookups: lookups as Record<string, unknown>, negate: false }
         ]
-      })
+      }),
+      this.meta
     )
   }
 
-  exclude(lookups: Lk): QuerySet<Row, Lk, Selectable> {
-    return new QuerySet<Row, Lk, Selectable>(
+  exclude(lookups: Lk): QuerySet<Row, Lk, Selectable, Upd> {
+    return new QuerySet<Row, Lk, Selectable, Upd>(
       this.tableName,
       this.relations,
       this.withState({
@@ -306,7 +310,8 @@ export class QuerySet<Row, Lk, Selectable extends string = never>
           ...this.state.clauses,
           { lookups: lookups as Record<string, unknown>, negate: true }
         ]
-      })
+      }),
+      this.meta
     )
   }
 
@@ -314,52 +319,56 @@ export class QuerySet<Row, Lk, Selectable extends string = never>
    * Order results Django-style: `orderBy('name', '-createdAt')`. A leading `-`
    * orders descending. Calling `orderBy` replaces any previous ordering.
    */
-  orderBy(...keys: readonly OrderingKey<Row>[]): QuerySet<Row, Lk, Selectable> {
-    return new QuerySet<Row, Lk, Selectable>(
+  orderBy(...keys: readonly OrderingKey<Row>[]): QuerySet<Row, Lk, Selectable, Upd> {
+    return new QuerySet<Row, Lk, Selectable, Upd>(
       this.tableName,
       this.relations,
-      this.withState({ ordering: keys })
+      this.withState({ ordering: keys }),
+      this.meta
     )
   }
 
   /** Cap the number of rows returned (SQL LIMIT). */
-  limit(count: number): QuerySet<Row, Lk, Selectable> {
+  limit(count: number): QuerySet<Row, Lk, Selectable, Upd> {
     if (!Number.isInteger(count) || count < 0) {
       throw new Error(`limit() expects a non-negative integer, got ${count}.`)
     }
-    return new QuerySet<Row, Lk, Selectable>(
+    return new QuerySet<Row, Lk, Selectable, Upd>(
       this.tableName,
       this.relations,
-      this.withState({ limitCount: count })
+      this.withState({ limitCount: count }),
+      this.meta
     )
   }
 
   /** Skip the first `count` rows (SQL OFFSET). */
-  offset(count: number): QuerySet<Row, Lk, Selectable> {
+  offset(count: number): QuerySet<Row, Lk, Selectable, Upd> {
     if (!Number.isInteger(count) || count < 0) {
       throw new Error(`offset() expects a non-negative integer, got ${count}.`)
     }
-    return new QuerySet<Row, Lk, Selectable>(
+    return new QuerySet<Row, Lk, Selectable, Upd>(
       this.tableName,
       this.relations,
-      this.withState({ offsetCount: count })
+      this.withState({ offsetCount: count }),
+      this.meta
     )
   }
 
   selectRelated<Path extends Selectable, NextRow = Row>(
     path: Path
-  ): QuerySet<NextRow, Lk, Selectable> {
+  ): QuerySet<NextRow, Lk, Selectable, Upd> {
     if (resolveRelationChain(path.split('__'), this.relations).remaining.length > 0) {
       throw new Error(`Unknown relation "${path}" on ${this.tableName}.`)
     }
-    return new QuerySet<NextRow, Lk, Selectable>(
+    return new QuerySet<NextRow, Lk, Selectable, Upd>(
       this.tableName,
       this.relations,
       this.withState({
         selectedRelations: this.state.selectedRelations.includes(path)
           ? this.state.selectedRelations
           : [...this.state.selectedRelations, path]
-      })
+      }),
+      this.meta
     )
   }
 
@@ -514,6 +523,58 @@ export class QuerySet<Row, Lk, Selectable extends string = never>
       | null
   ): PromiseLike<TResult1 | TResult2> {
     return this.fetch().then(onfulfilled, onrejected)
+  }
+
+  /**
+   * Update every row this QuerySet matches and return how many rows matched —
+   * Django's `QuerySet.update()`. One `UPDATE` statement; no rows are loaded.
+   * The count makes optimistic concurrency a one-liner:
+   *
+   *   const n = await City.objects
+   *     .filter({ id, version })
+   *     .update({ doc, version: version + 1 })
+   *   if (n === 0) throw new VersionConflict()
+   *
+   * Matched, not changed: MySQL connections use `CLIENT_FOUND_ROWS` (the
+   * mysql2 default, as in Django), so a row whose values are already equal
+   * still counts. `autoNow` fields are refreshed as for `Manager.update`.
+   * Like Django, a sliced QuerySet (`limit`/`offset`) cannot be updated;
+   * filters on related models are not supported yet.
+   */
+  async update(values: Upd): Promise<number> {
+    if (this.state.limitCount !== undefined || this.state.offsetCount !== undefined) {
+      throw new Error('Cannot update a QuerySet once limit() or offset() has been applied.')
+    }
+    const relationJoins = this.state.clauses.flatMap((clause) =>
+      Object.keys(clause.lookups).flatMap((key) => relationForLookup(key, this.relations))
+    )
+    if (relationJoins.length > 0) {
+      throw new Error(
+        `QuerySet.update() on ${this.tableName} does not support filters on related models yet.`
+      )
+    }
+    const db = getConnection()
+    const dialect = dialectOf(db)
+    const assignments = withAutoNow(
+      this.meta,
+      dialect,
+      toDatabaseValues(this.meta, values as Record<string, unknown>)
+    )
+    if (Object.keys(assignments).length === 0) {
+      return 0
+    }
+    let query = db.updateTable(this.tableName).set(assignments)
+    for (const clause of this.state.clauses) {
+      query = query.where((eb) => {
+        const predicates = Object.entries(clause.lookups).map(([key, value]) =>
+          compileLookup(eb, dialect, key, value, this.relations)
+        )
+        const combined = eb.and(predicates)
+        return clause.negate ? eb.not(combined) : combined
+      })
+    }
+    const result = await query.executeTakeFirst()
+    return Number(result.numUpdatedRows)
   }
 
   /** Return exactly one row, or throw `DoesNotExist` / `MultipleObjectsReturned`. */

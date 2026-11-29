@@ -18,6 +18,11 @@ application runs at **deploy time**, never per request.
 ## Functionality
 
 - `buildSnapshot(models)` / `buildTableSnapshot(model)` / `emptySnapshot()`.
+- `buildTableSnapshot` includes `uniqueTogether` groups in `uniques` (deduplicated
+  against column-level `unique()`), and resolves foreign-key column types from the
+  referenced column. Column types include `bigint`, `json` (Postgres `jsonb`), and
+  `uuid` (MySQL `char(36)`), with `defaultRandom` and JSON defaults rendered as
+  expression defaults.
 - `Operation` IR: `createTable`, `dropTable`, `renameTable`, `addColumn`, `dropColumn`,
   `alterColumn`, `renameColumn`, `addUnique`, `dropUnique`, `runSql` (escape hatch).
 - `diffSnapshots(from, to, { renames })` — deterministic, ordered autodetector.

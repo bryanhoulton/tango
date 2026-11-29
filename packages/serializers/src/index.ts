@@ -166,9 +166,15 @@ function expectedMessage(field: Field): string {
     case 'int':
     case 'float':
       return `Expected number${orNull}.`
+    case 'bigint':
+      return `Expected integer between -${Number.MAX_SAFE_INTEGER} and ${Number.MAX_SAFE_INTEGER}${orNull}.`
     case 'varchar':
     case 'text':
       return `Expected string${orNull}.`
+    case 'uuid':
+      return `Expected UUID${orNull}.`
+    case 'json':
+      return `Expected JSON value${orNull}.`
     case 'boolean':
       return `Expected boolean${orNull}.`
     case 'datetime':
@@ -184,6 +190,7 @@ function expectedMessage(field: Field): string {
 const DATETIME_PATTERN =
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})?$/
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type NormalizedValue = { readonly ok: true; readonly value: unknown } | { readonly ok: false }
 
@@ -239,9 +246,20 @@ function normalizeValue(field: Field, value: unknown): NormalizedValue {
     case 'int':
     case 'float':
       return typeof value === 'number' ? { ok: true, value } : INVALID
+    // The documented f.bigint() bound: exact JS integers only.
+    case 'bigint':
+      return Number.isSafeInteger(value) ? { ok: true, value } : INVALID
     case 'varchar':
     case 'text':
       return typeof value === 'string' ? { ok: true, value } : INVALID
+    // Canonical lowercase, matching what Postgres' uuid type returns.
+    case 'uuid':
+      return typeof value === 'string' && UUID_PATTERN.test(value)
+        ? { ok: true, value: value.toLowerCase() }
+        : INVALID
+    // Anything that arrived as JSON is a valid document (Django's JSONField).
+    case 'json':
+      return { ok: true, value }
     case 'boolean':
       return typeof value === 'boolean' ? { ok: true, value } : INVALID
     case 'datetime':

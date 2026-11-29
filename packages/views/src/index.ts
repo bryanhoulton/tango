@@ -280,7 +280,9 @@ function primaryKeyColumn(fields: Fields): string {
 }
 
 function coercePrimaryKey(value: string, field: Field): string | number {
-  return field.spec.columnType === 'int' || field.spec.columnType === 'float'
+  return field.spec.columnType === 'int' ||
+    field.spec.columnType === 'bigint' ||
+    field.spec.columnType === 'float'
     ? Number(value)
     : value
 }
@@ -306,6 +308,7 @@ function coerceFilterValue(field: Field | undefined, lookup: string, value: stri
   }
   switch (field.spec.columnType) {
     case 'int':
+    case 'bigint':
     case 'float':
       return Number(value)
     case 'boolean':
@@ -315,6 +318,8 @@ function coerceFilterValue(field: Field | undefined, lookup: string, value: stri
       return new Date(value)
     case 'text':
     case 'varchar':
+    case 'uuid':
+    case 'json':
       return value
   }
 }

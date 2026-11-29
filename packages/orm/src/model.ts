@@ -9,13 +9,14 @@ import type {
   SelectRelatedResult
 } from '@tango-ts/core-types'
 
-import { sql } from 'kysely'
+import { randomUUID } from 'node:crypto'
 
 import { getConnection } from './connection.js'
 import { dialectOf } from './dialect.js'
 import { Field } from './fields.js'
 import { QuerySet } from './queryset.js'
 import { Relation } from './relations.js'
+import { modelMeta, toDatabaseValues, withAutoNow, type ModelMeta } from './values.js'
 
 type NoRelations = Record<never, never>
 
@@ -52,29 +53,17 @@ export function relationNameFor(column: string, configured?: string): string {
  * map — `objects.filter`, `.create`, etc. are all inferred (DESIGN_PRINCIPLES.md P2).
  */
 export class Manager<F extends Fields, R extends Relations = NoRelations> {
-  private readonly pkColumn: string | undefined
-  private readonly pkAutoIncrement: boolean
   private readonly relations: readonly RelationSpec[]
-  private readonly autoNowColumns: readonly string[]
+  private readonly meta: ModelMeta
 
   constructor(
     private readonly tableName: string,
     fields: F,
     declaredRelations: R
   ) {
-    let pk: string | undefined
-    let auto = false
     const relations: RelationSpec[] = []
-    const autoNow: string[] = []
     for (const [name, field] of Object.entries(fields)) {
       const { spec } = field as Field
-      if (spec.primaryKey) {
-        pk = name
-        auto = spec.autoIncrement
-      }
-      if (spec.autoNow === true) {
-        autoNow.push(name)
-      }
       if (spec.references !== undefined) {
         relations.push({
           name: relationNameFor(name, spec.references.relationName),
@@ -97,28 +86,28 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
         })
       }
     }
-    this.pkColumn = pk
-    this.pkAutoIncrement = auto
     this.relations = relations
-    this.autoNowColumns = autoNow
+    this.meta = modelMeta(fields)
   }
 
-  all(): QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>> {
-    return new QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>>(
+  all(): QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>, InferUpdate<F>> {
+    return new QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>, InferUpdate<F>>(
       this.tableName,
-      this.relations
+      this.relations,
+      undefined,
+      this.meta
     )
   }
 
   filter(
     lookups: Lookups<F, R>
-  ): QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>> {
+  ): QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>, InferUpdate<F>> {
     return this.all().filter(lookups)
   }
 
   exclude(
     lookups: Lookups<F, R>
-  ): QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>> {
+  ): QuerySet<InferSelect<F>, Lookups<F, R>, SelectRelatedPath<F, R>, InferUpdate<F>> {
     return this.all().exclude(lookups)
   }
 
@@ -135,7 +124,8 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
   ): QuerySet<
     SelectRelatedResult<InferSelect<F>, F, R, Path>,
     Lookups<F, R>,
-    SelectRelatedPath<F, R>
+    SelectRelatedPath<F, R>,
+    InferUpdate<F>
   > {
     return this.all().selectRelated<
       Path,
@@ -145,41 +135,46 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
 
   async create(data: InferInsert<F>): Promise<InferSelect<F>> {
     const db = getConnection()
+    const { pkColumn, pkAutoIncrement, pkDefaultRandom } = this.meta
+    const input: Record<string, unknown> = { ...(data as Record<string, unknown>) }
+
     if (dialectOf(db) === 'postgres') {
       // One round trip: Postgres hands back the stored row (defaults,
-      // identity values, and all) via RETURNING.
+      // identity values, generated UUIDs, and all) via RETURNING.
       const row = await db
         .insertInto(this.tableName)
-        .values(data)
+        .values(toDatabaseValues(this.meta, input))
         .returningAll()
         .executeTakeFirstOrThrow()
       return row as InferSelect<F>
     }
 
+    // MySQL has no RETURNING, so a generated UUID primary key is generated
+    // here, where the row can be read back by it; the column's DEFAULT
+    // (uuid()) still covers inserts made outside the ORM.
+    if (pkColumn !== undefined && pkDefaultRandom && input[pkColumn] === undefined) {
+      input[pkColumn] = randomUUID()
+    }
+
     const result = await db
       .insertInto(this.tableName)
-      .values(data)
+      .values(toDatabaseValues(this.meta, input))
       .executeTakeFirstOrThrow()
 
-    if (
-      this.pkColumn !== undefined &&
-      this.pkAutoIncrement &&
-      result.insertId !== undefined
-    ) {
+    if (pkColumn !== undefined && pkAutoIncrement && result.insertId !== undefined) {
       const row = await db
         .selectFrom(this.tableName)
         .selectAll()
-        .where(this.pkColumn, '=', Number(result.insertId))
+        .where(pkColumn, '=', Number(result.insertId))
         .executeTakeFirstOrThrow()
       return row as InferSelect<F>
     }
 
-    if (this.pkColumn !== undefined) {
-      const pkValue = (data as Record<string, unknown>)[this.pkColumn]
+    if (pkColumn !== undefined) {
       const row = await db
         .selectFrom(this.tableName)
         .selectAll()
-        .where(this.pkColumn, '=', pkValue)
+        .where(pkColumn, '=', input[pkColumn])
         .executeTakeFirstOrThrow()
       return row as InferSelect<F>
     }
@@ -187,12 +182,25 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
     return data as unknown as InferSelect<F>
   }
 
+  /**
+   * Update the rows matching exact `lookups` and return the refreshed row
+   * (raises `DoesNotExist` / `MultipleObjectsReturned` like `get()`). Unlike
+   * Django's `Model.objects.update(**kwargs)` — which updates every row and
+   * returns a count — this is a single-row convenience. For Django's
+   * row-count semantics (optimistic concurrency, bulk updates) use
+   * `Model.objects.filter(...).update(values)`.
+   */
   async update(
     lookups: Lookups<F, R>,
     data: InferUpdate<F>
   ): Promise<InferSelect<F>> {
     const db = getConnection()
-    let query = db.updateTable(this.tableName).set(this.withAutoNow(db, data))
+    const values = withAutoNow(
+      this.meta,
+      dialectOf(db),
+      toDatabaseValues(this.meta, data)
+    )
+    let query = db.updateTable(this.tableName).set(values)
     for (const [key, value] of Object.entries(lookups as Record<string, unknown>)) {
       if (key.includes('__')) {
         throw new Error('Manager.update currently supports exact lookups only.')
@@ -201,27 +209,6 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
     }
     await query.execute()
     return this.get(lookups)
-  }
-
-  /**
-   * `autoNow` columns are refreshed on every update. MySQL does it in the
-   * column DDL (`ON UPDATE CURRENT_TIMESTAMP`); Postgres has no such clause,
-   * so the ORM sets them — unless the caller supplied a value explicitly.
-   */
-  private withAutoNow(
-    db: ReturnType<typeof getConnection>,
-    data: InferUpdate<F>
-  ): Record<string, unknown> {
-    const values: Record<string, unknown> = { ...(data as Record<string, unknown>) }
-    if (dialectOf(db) !== 'postgres') {
-      return values
-    }
-    for (const column of this.autoNowColumns) {
-      if (!(column in values)) {
-        values[column] = sql`current_timestamp`
-      }
-    }
-    return values
   }
 
   async delete(lookups: Lookups<F, R>): Promise<void> {
@@ -237,6 +224,9 @@ export class Manager<F extends Fields, R extends Relations = NoRelations> {
   }
 }
 
+/** Column groups that must be unique together, each naming the model's fields. */
+export type UniqueTogether<F extends Fields> = readonly (readonly (keyof F & string)[])[]
+
 /** A declared model: its table name, field map, and default manager. */
 export interface Model<
   Name extends string,
@@ -246,11 +236,24 @@ export interface Model<
   readonly tableName: Name
   readonly fields: F
   readonly relations: R
+  /** Multi-column unique constraints (Django's `unique_together`). */
+  readonly uniqueTogether: UniqueTogether<F>
   readonly objects: Manager<F, R>
 }
 
-export interface ModelOptions<R extends Relations = NoRelations> {
+export interface ModelOptions<
+  R extends Relations = NoRelations,
+  F extends Fields = Fields
+> {
   readonly relations?: R
+  /**
+   * Column groups that must be unique together — Django's `unique_together`
+   * (or a `UniqueConstraint` over several fields). Migrations create one
+   * constraint per group, named `<table>_<col>_<col>_uniq`.
+   *
+   *   model('city_log', { ... }, { uniqueTogether: [['cityId', 'seq']] })
+   */
+  readonly uniqueTogether?: UniqueTogether<F>
 }
 
 /**
@@ -272,13 +275,25 @@ export function model<
 >(
   tableName: Name,
   fields: F,
-  options: ModelOptions<R> = {}
+  options: ModelOptions<R, NoInfer<F>> = {}
 ): Model<Name, F, R> {
   const relations = (options.relations ?? {}) as R
+  const uniqueTogether = options.uniqueTogether ?? []
+  for (const group of uniqueTogether) {
+    if (group.length === 0) {
+      throw new Error(`Empty uniqueTogether group on ${tableName}.`)
+    }
+    for (const column of group) {
+      if (!(column in fields)) {
+        throw new Error(`uniqueTogether on ${tableName} names unknown field "${column}".`)
+      }
+    }
+  }
   return {
     tableName,
     fields,
     relations,
+    uniqueTogether,
     objects: new Manager<F, R>(tableName, fields, relations)
   }
 }

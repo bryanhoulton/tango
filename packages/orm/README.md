@@ -17,9 +17,23 @@ the lazy QuerySet, Django-style lookups, and the request-scoped connection. Does
 
 ## Functionality
 
-- `f.*` — field builders (`int`, `float`, `varchar`, `text`, `boolean`, `datetime`,
-  `date`, `foreignKey`) with `.nullable()`, `.primaryKey()`, `.autoIncrement()`,
-  `.unique()`, `.default()`, `.autoNow()/.autoNowAdd()`, `.choices([...])`.
+- `f.*` — field builders (`int`, `bigint`, `float`, `varchar`, `text`, `boolean`,
+  `datetime`, `date`, `json<T>`, `uuid`, `foreignKey`) with `.nullable()`,
+  `.primaryKey()`, `.autoIncrement()`, `.unique()`, `.default()`,
+  `.autoNow()/.autoNowAdd()`, `.choices([...])`, and `.defaultRandom()` (uuid only).
+  - `f.json<T>()`: `jsonb` on Postgres, `JSON` on MySQL. The row type is `T`, values
+    are serialized by the ORM (arrays and objects round-trip), and only `isnull`
+    lookups apply.
+  - `f.bigint()`: a `number` within ±`BIGINT_SAFE_MAX` (2^53 − 1). Reads past it throw
+    `RangeError` on both dialects (per-pool `int8` parser on pg, `typeCast` on mysql2).
+  - `f.uuid()`: `uuid` on Postgres, `char(36)` on MySQL. `.defaultRandom()` uses
+    `gen_random_uuid()` / `uuid()`; on MySQL `create()` generates a missing
+    `defaultRandom()` primary key client-side, since there is no `RETURNING`.
+    Equality lookups only.
+  - A foreign key's column type (and varchar length) is the referenced column's,
+    resolved lazily, so a FK to a uuid key is a uuid column.
+- `model(name, fields, { uniqueTogether: [['a', 'b']] })`: multi-column unique
+  constraints (Django's `unique_together`), with type-checked field names.
   `.choices()` is Django's `choices`: pure metadata (no DDL change) that narrows
   the field's TypeScript type to the literal union (`f.varchar(20).choices(['draft',
   'published'])` types as `'draft' | 'published'`), makes serializers reject
@@ -30,6 +44,11 @@ the lazy QuerySet, Django-style lookups, and the request-scoped connection. Does
   PlanetScale (Vitess), which rejects FK constraints.
 - `model()` / `Manager` — `all`, `filter`, `exclude`, `get`, `count`, `create`,
   `update`, `delete`, `selectRelated`.
+- `QuerySet.update(values)`: Django's `QuerySet.update()`. One `UPDATE`, which
+  returns the number of matched rows (optimistic concurrency:
+  `filter({ id, version }).update({ version: version + 1 })` gives `0` on conflict).
+  It refuses sliced QuerySets and related-model filters. `Manager.update(lookups, data)`
+  keeps its row-returning behaviour.
 - `QuerySet` — lazy + immutable; thenable (awaiting it runs the query); `.compile()`
   to SQL with no DB; `.orderBy('name', '-createdAt')`, `.limit(n)`, `.offset(n)`,
   and `.count()` (SQL `COUNT(*)`, with `.compileCount()` for assertions).

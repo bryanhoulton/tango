@@ -103,7 +103,9 @@ function defaultReadOnlyFields(
       spec.primaryKey ||
       spec.autoIncrement ||
       spec.autoNow === true ||
-      spec.autoNowAdd === true
+      spec.autoNowAdd === true ||
+      // The admin UI has no JSON editor yet: documents are shown, not edited.
+      spec.columnType === 'json'
     )
   })
 }

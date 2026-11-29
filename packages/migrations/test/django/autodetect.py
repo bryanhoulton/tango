@@ -35,8 +35,11 @@ APP = "tango"
 
 TYPE_TAG = {
     "AutoField": "int",
-    "BigAutoField": "int",
+    "BigAutoField": "bigint",
     "IntegerField": "int",
+    "BigIntegerField": "bigint",
+    "JSONField": "json",
+    "UUIDField": "uuid",
     "FloatField": "float",
     "CharField": "varchar",
     "TextField": "text",
@@ -55,6 +58,12 @@ def field_from_column(col):
     t = col["type"]
     if t == "int":
         return models.AutoField(**kwargs) if col.get("autoIncrement") else models.IntegerField(**kwargs)
+    if t == "bigint":
+        return models.BigAutoField(**kwargs) if col.get("autoIncrement") else models.BigIntegerField(**kwargs)
+    if t == "json":
+        return models.JSONField(**kwargs)
+    if t == "uuid":
+        return models.UUIDField(**kwargs)
     if t == "float":
         return models.FloatField(**kwargs)
     if t == "varchar":

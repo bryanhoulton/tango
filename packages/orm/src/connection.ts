@@ -75,6 +75,12 @@ export function createMysqlConnection(
         const value = field.string()
         return value === null ? null : value !== '0'
       }
+      // BIGINT (f.bigint(), COUNT(*)) is read as a JS number — exactly, or
+      // not at all: mysql2 would otherwise round values past 2^53 silently.
+      if (field.type === 'LONGLONG') {
+        const value = field.string()
+        return value === null ? null : parseInt8(value)
+      }
       return next()
     },
     ...options
@@ -90,7 +96,7 @@ function parseInt8(value: string): number {
   const parsed = Number(value)
   if (!Number.isSafeInteger(parsed)) {
     throw new RangeError(
-      `Postgres bigint value ${value} is outside the safe JavaScript integer range (±${Number.MAX_SAFE_INTEGER}).`
+      `bigint value ${value} is outside the safe JavaScript integer range (±${Number.MAX_SAFE_INTEGER}).`
     )
   }
   return parsed

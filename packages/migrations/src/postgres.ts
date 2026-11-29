@@ -28,6 +28,8 @@ function postgresType(column: ColumnSnapshot): string {
   switch (column.type) {
     case 'int':
       return 'integer'
+    case 'bigint':
+      return 'bigint'
     case 'float':
       return 'double precision'
     case 'varchar':
@@ -42,6 +44,11 @@ function postgresType(column: ColumnSnapshot): string {
       return 'timestamptz'
     case 'date':
       return 'date'
+    // jsonb: binary, indexable, and what Django's JSONField uses on Postgres.
+    case 'json':
+      return 'jsonb'
+    case 'uuid':
+      return 'uuid'
   }
 }
 
@@ -69,6 +76,13 @@ function literal(value: unknown): string {
 function defaultExpression(column: ColumnSnapshot): string | undefined {
   if (column.autoIncrement) {
     return undefined
+  }
+  if (column.type === 'json' && column.default !== undefined) {
+    return `${literal(JSON.stringify(column.default))}::jsonb`
+  }
+  // Built in since Postgres 13; no extension needed.
+  if (column.defaultRandom === true) {
+    return 'gen_random_uuid()'
   }
   if (column.default !== undefined) {
     return literal(column.default)

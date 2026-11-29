@@ -21,13 +21,22 @@ export interface DiffOptions {
   renames?: RenameHints
 }
 
+/**
+ * Defaults compare by value: a JSON column's default is an object, and the
+ * snapshot read back from a migration file is a different (parsed) object.
+ */
+function defaultsEqual(a: unknown, b: unknown): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b)
+}
+
 /** Compare two columns ignoring their name (names are handled by rename ops). */
 function columnsEqual(a: ColumnSnapshot, b: ColumnSnapshot): boolean {
   return (
     a.type === b.type &&
     a.nullable === b.nullable &&
     a.hasDefault === b.hasDefault &&
-    a.default === b.default &&
+    defaultsEqual(a.default, b.default) &&
+    a.defaultRandom === b.defaultRandom &&
     a.autoIncrement === b.autoIncrement &&
     a.primaryKey === b.primaryKey &&
     a.unique === b.unique &&

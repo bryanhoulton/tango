@@ -3,6 +3,8 @@ export type {
   AnyFieldDef,
   Fields,
   FieldValue,
+  LookupKind,
+  LookupKindMarker,
   RelationDef,
   AnyRelationDef,
   Relations

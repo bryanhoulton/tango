@@ -23,6 +23,20 @@ export interface FieldDef<
   readonly __relatedFields: RelatedFields
 }
 
+/**
+ * Which family of lookups a field supports, beyond what its TypeScript type
+ * implies. `json` columns only support `isnull` (their value is a document,
+ * not something SQL compares); `uuid` columns support equality but not the
+ * string pattern lookups (`contains`, ...), which Postgres' uuid type rejects.
+ * Fields without a marker are `scalar`: lookups follow the value type.
+ */
+export type LookupKind = 'scalar' | 'json' | 'uuid'
+
+/** Phantom marker a field may carry to declare its `LookupKind`. */
+export interface LookupKindMarker<Kind extends LookupKind = LookupKind> {
+  readonly __lookupKind: Kind
+}
+
 /** A field whose specifics are unknown — the constraint for "any field" without `any`. */
 export type AnyFieldDef = FieldDef<
   unknown,

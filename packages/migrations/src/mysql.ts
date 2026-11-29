@@ -22,6 +22,8 @@ function mysqlType(column: ColumnSnapshot): string {
   switch (column.type) {
     case 'int':
       return 'int'
+    case 'bigint':
+      return 'bigint'
     case 'float':
       return 'double'
     case 'varchar':
@@ -34,6 +36,11 @@ function mysqlType(column: ColumnSnapshot): string {
       return 'datetime'
     case 'date':
       return 'date'
+    case 'json':
+      return 'json'
+    // MySQL has no uuid type; the canonical 36-character text form.
+    case 'uuid':
+      return 'char(36)'
   }
 }
 
@@ -56,6 +63,13 @@ function literal(value: unknown): string {
 function defaultClause(column: ColumnSnapshot): string | undefined {
   if (column.autoIncrement) {
     return undefined
+  }
+  // JSON columns and generated UUIDs need expression defaults (MySQL 8.0.13+).
+  if (column.type === 'json' && column.default !== undefined) {
+    return `DEFAULT (CAST(${literal(JSON.stringify(column.default))} AS JSON))`
+  }
+  if (column.defaultRandom === true) {
+    return 'DEFAULT (uuid())'
   }
   if (column.default !== undefined) {
     return `DEFAULT ${literal(column.default)}`
