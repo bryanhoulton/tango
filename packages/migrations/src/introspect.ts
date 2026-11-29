@@ -1,5 +1,4 @@
-import type { LooseDatabase } from '@tango-ts/orm'
-import { type ColumnType } from '@tango-ts/orm'
+import { dialectOf, type ColumnType, type LooseDatabase } from '@tango-ts/orm'
 import { sql, type Kysely } from 'kysely'
 
 import type { ColumnSnapshot, SchemaSnapshot, TableSnapshot } from './snapshot.js'
@@ -11,6 +10,17 @@ interface ColumnRow {
   columnType: string
   isNullable: string
   extra: string
+  charLen: number | string | null
+  columnDefault: string | null
+}
+
+interface PostgresColumnRow {
+  tableName: string
+  name: string
+  dataType: string
+  udtName: string
+  isNullable: string
+  isIdentity: string
   charLen: number | string | null
   columnDefault: string | null
 }
@@ -31,7 +41,7 @@ interface ForeignKeyRow {
   deleteRule: string
 }
 
-function mapType(dataType: string, columnType: string): ColumnType {
+function mapMysqlType(dataType: string, columnType: string): ColumnType {
   const dt = dataType.toLowerCase()
   if (dt === 'tinyint' && columnType.toLowerCase() === 'tinyint(1)') {
     return 'boolean'
@@ -59,13 +69,57 @@ function mapType(dataType: string, columnType: string): ColumnType {
   )
 }
 
+function mapPostgresType(dataType: string, udtName: string): ColumnType {
+  switch (dataType.toLowerCase()) {
+    case 'integer':
+    case 'smallint':
+    case 'bigint':
+      return 'int'
+    case 'double precision':
+    case 'real':
+    case 'numeric':
+      return 'float'
+    case 'character varying':
+    case 'character':
+      return 'varchar'
+    case 'text':
+      return 'text'
+    case 'boolean':
+      return 'boolean'
+    case 'timestamp with time zone':
+    case 'timestamp without time zone':
+      return 'datetime'
+    case 'date':
+      return 'date'
+    default:
+      throw new Error(
+        `Unsupported PostgreSQL type during introspection: ${dataType} (${udtName})`
+      )
+  }
+}
+
+interface IntrospectedRows {
+  readonly columns: readonly ColumnSnapshot[]
+  readonly columnTables: readonly string[]
+  readonly constraints: readonly ConstraintRow[]
+  readonly foreignKeys: readonly ForeignKeyRow[]
+}
+
 /**
  * Read the live schema of the current database into a `SchemaSnapshot`. Used to
  * verify migrations (does the DB match the models?) and to detect manual drift.
+ * Both dialects introspect to the same dialect-neutral snapshot, so a model
+ * round-trips identically on MySQL and Postgres.
  */
 export async function introspectSchema(
   db: Kysely<LooseDatabase>
 ): Promise<SchemaSnapshot> {
+  const rows =
+    dialectOf(db) === 'postgres' ? await introspectPostgres(db) : await introspectMysql(db)
+  return assembleSnapshot(rows)
+}
+
+async function introspectMysql(db: Kysely<LooseDatabase>): Promise<IntrospectedRows> {
   const columns = await sql<ColumnRow>`
     select
       TABLE_NAME as tableName,
@@ -114,35 +168,138 @@ export async function introspectSchema(
     order by kcu.TABLE_NAME, kcu.CONSTRAINT_NAME, kcu.ORDINAL_POSITION
   `.execute(db)
 
+  return {
+    columns: columns.rows.map((row) => {
+      const column: ColumnSnapshot = {
+        name: row.name,
+        type: mapMysqlType(row.dataType, row.columnType),
+        nullable: row.isNullable === 'YES',
+        hasDefault: row.columnDefault !== null,
+        autoIncrement: row.extra.toLowerCase().includes('auto_increment'),
+        primaryKey: false,
+        unique: false
+      }
+      if (column.type === 'varchar' && row.charLen !== null) {
+        column.maxLength = Number(row.charLen)
+      }
+      return column
+    }),
+    columnTables: columns.rows.map((row) => row.tableName),
+    constraints: constraints.rows,
+    foreignKeys: foreignKeys.rows
+  }
+}
+
+async function introspectPostgres(db: Kysely<LooseDatabase>): Promise<IntrospectedRows> {
+  const columns = await sql<PostgresColumnRow>`
+    select
+      c.table_name as "tableName",
+      c.column_name as "name",
+      c.data_type as "dataType",
+      c.udt_name as "udtName",
+      c.is_nullable as "isNullable",
+      c.is_identity as "isIdentity",
+      c.character_maximum_length as "charLen",
+      c.column_default as "columnDefault"
+    from information_schema.columns c
+    join information_schema.tables t
+      on t.table_schema = c.table_schema
+     and t.table_name = c.table_name
+    where c.table_schema = current_schema()
+      and t.table_type = 'BASE TABLE'
+    order by c.table_name, c.ordinal_position
+  `.execute(db)
+
+  // pg_catalog rather than information_schema for constraints: it pairs
+  // multi-column foreign-key columns positionally (conkey/confkey).
+  const constraints = await sql<ConstraintRow>`
+    select
+      tbl.relname as "tableName",
+      case con.contype when 'p' then 'PRIMARY KEY' else 'UNIQUE' end as "type",
+      con.conname as "name",
+      att.attname as "columnName"
+    from pg_constraint con
+    join pg_class tbl on tbl.oid = con.conrelid
+    join pg_namespace ns on ns.oid = tbl.relnamespace
+    cross join lateral unnest(con.conkey) with ordinality as k(attnum, ord)
+    join pg_attribute att on att.attrelid = con.conrelid and att.attnum = k.attnum
+    where ns.nspname = current_schema()
+      and con.contype in ('p', 'u')
+    order by tbl.relname, con.conname, k.ord
+  `.execute(db)
+
+  const foreignKeys = await sql<ForeignKeyRow>`
+    select
+      tbl.relname as "tableName",
+      con.conname as "name",
+      att.attname as "columnName",
+      ref.relname as "referencedTable",
+      ratt.attname as "referencedColumn",
+      case con.confdeltype
+        when 'c' then 'CASCADE'
+        when 'n' then 'SET NULL'
+        when 'd' then 'SET DEFAULT'
+        when 'r' then 'RESTRICT'
+        else 'NO ACTION'
+      end as "deleteRule"
+    from pg_constraint con
+    join pg_class tbl on tbl.oid = con.conrelid
+    join pg_namespace ns on ns.oid = tbl.relnamespace
+    join pg_class ref on ref.oid = con.confrelid
+    cross join lateral unnest(con.conkey, con.confkey) with ordinality as k(attnum, refattnum, ord)
+    join pg_attribute att on att.attrelid = con.conrelid and att.attnum = k.attnum
+    join pg_attribute ratt on ratt.attrelid = con.confrelid and ratt.attnum = k.refattnum
+    where ns.nspname = current_schema()
+      and con.contype = 'f'
+    order by tbl.relname, con.conname, k.ord
+  `.execute(db)
+
+  return {
+    columns: columns.rows.map((row) => {
+      const autoIncrement =
+        row.isIdentity === 'YES' || (row.columnDefault?.startsWith('nextval(') ?? false)
+      const column: ColumnSnapshot = {
+        name: row.name,
+        type: mapPostgresType(row.dataType, row.udtName),
+        nullable: row.isNullable === 'YES',
+        hasDefault: row.columnDefault !== null || autoIncrement,
+        autoIncrement,
+        primaryKey: false,
+        unique: false
+      }
+      if (column.type === 'varchar' && row.charLen !== null) {
+        column.maxLength = Number(row.charLen)
+      }
+      return column
+    }),
+    columnTables: columns.rows.map((row) => row.tableName),
+    constraints: constraints.rows,
+    foreignKeys: foreignKeys.rows
+  }
+}
+
+function assembleSnapshot(rows: IntrospectedRows): SchemaSnapshot {
   const tables: Record<string, TableSnapshot> = {}
 
-  for (const row of columns.rows) {
-    const table = tables[row.tableName] ?? {
-      name: row.tableName,
+  rows.columns.forEach((column, index) => {
+    const tableName = rows.columnTables[index]
+    if (tableName === undefined) {
+      return
+    }
+    const table = tables[tableName] ?? {
+      name: tableName,
       columns: {},
       primaryKey: [],
       uniques: [],
       foreignKeys: []
     }
-    const column: ColumnSnapshot = {
-      name: row.name,
-      type: mapType(row.dataType, row.columnType),
-      nullable: row.isNullable === 'YES',
-      hasDefault: row.columnDefault !== null,
-      autoIncrement: row.extra.toLowerCase().includes('auto_increment'),
-      primaryKey: false,
-      unique: false
-    }
-    if (column.type === 'varchar' && row.charLen !== null) {
-      column.maxLength = Number(row.charLen)
-    }
-    table.columns[row.name] = column
-    tables[row.tableName] = table
-  }
+    table.columns[column.name] = column
+    tables[tableName] = table
+  })
 
   const uniqueGroups: Record<string, Record<string, string[]>> = {}
 
-  for (const row of constraints.rows) {
+  for (const row of rows.constraints) {
     const table = tables[row.tableName]
     if (table === undefined) {
       continue
@@ -192,7 +349,7 @@ export async function introspectSchema(
     >
   > = {}
 
-  for (const row of foreignKeys.rows) {
+  for (const row of rows.foreignKeys) {
     const byName = fkGroups[row.tableName] ?? {}
     const existing = byName[row.name] ?? {
       columns: [],

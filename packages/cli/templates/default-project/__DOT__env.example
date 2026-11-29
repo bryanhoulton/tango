@@ -6,8 +6,13 @@ TANGO_DB_USER=root
 TANGO_DB_PASSWORD=tango
 TANGO_DB_NAME=__PROJECT_DB_NAME__
 
-# Or configure everything with one URL (overrides unset fields above):
+# Or configure everything with one URL (overrides unset fields above). The
+# scheme picks the database: mysql:// or postgres:// (postgresql://).
 # TANGO_DATABASE_URL=mysql://user:password@host:3306/__PROJECT_DB_NAME__?ssl=true
+# TANGO_DATABASE_URL=postgres://user:password@host:5432/__PROJECT_DB_NAME__?sslmode=require
+
+# PostgreSQL with the TANGO_DB_* variables above:
+# TANGO_DB_DIALECT=postgres
 
 # TLS for managed MySQL (PlanetScale, RDS, Aiven, ...):
 # TANGO_DB_SSL=true

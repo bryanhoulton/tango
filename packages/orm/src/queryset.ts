@@ -7,11 +7,12 @@ import {
 } from 'kysely'
 
 import {
-  COMPILE_ONLY,
+  currentConnection,
   getConnection,
   type ActiveConnection,
   type LooseDatabase
 } from './connection.js'
+import { compileOnly, dialectOf, type DatabaseDialect } from './dialect.js'
 import { DoesNotExist, MultipleObjectsReturned } from './errors.js'
 import { Field } from './fields.js'
 import type { RelationSpec } from './model.js'
@@ -59,7 +60,8 @@ const EMPTY_STATE: QuerySetState = {
 
 /**
  * MySQL requires LIMIT when OFFSET is present. Mirror Django's "offset without
- * limit" behavior by passing an effectively-unlimited row count.
+ * limit" behavior by passing an effectively-unlimited row count (Postgres
+ * accepts the same bigint LIMIT, so both dialects share one code path).
  */
 const UNLIMITED = Number.MAX_SAFE_INTEGER
 
@@ -90,8 +92,23 @@ function escapeLike(value: string): string {
 
 type Eb = ExpressionBuilder<LooseDatabase, string>
 
+/**
+ * A case-sensitive LIKE. MySQL's default collations compare case-insensitively,
+ * so Django uses `LIKE BINARY` there; Postgres' LIKE is already case-sensitive.
+ */
+function caseSensitiveLike(
+  dialect: DatabaseDialect,
+  column: string,
+  pattern: string
+): Expression<SqlBool> {
+  return dialect === 'postgres'
+    ? sql<SqlBool>`${sql.ref(column)} like ${pattern}`
+    : sql<SqlBool>`${sql.ref(column)} like binary ${pattern}`
+}
+
 function compileLookup(
   eb: Eb,
+  dialect: DatabaseDialect,
   key: string,
   value: unknown,
   relations: readonly RelationSpec[],
@@ -118,16 +135,20 @@ function compileLookup(
       return eb(resolved, '<', value)
     case 'lte':
       return eb(resolved, '<=', value)
-    // Case-insensitive (MySQL default collation), matching Django's `icontains`.
+    // Case-insensitive, matching Django's `icontains`: MySQL's default
+    // collation already ignores case; Postgres needs ILIKE.
     case 'icontains':
-      return eb(resolved, 'like', `%${escapeLike(String(value))}%`)
-    // Case-sensitive string lookups use LIKE BINARY, matching Django on MySQL.
+      return eb(
+        resolved,
+        dialect === 'postgres' ? 'ilike' : 'like',
+        `%${escapeLike(String(value))}%`
+      )
     case 'contains':
-      return sql<SqlBool>`${sql.ref(resolved)} like binary ${`%${escapeLike(String(value))}%`}`
+      return caseSensitiveLike(dialect, resolved, `%${escapeLike(String(value))}%`)
     case 'startswith':
-      return sql<SqlBool>`${sql.ref(resolved)} like binary ${`${escapeLike(String(value))}%`}`
+      return caseSensitiveLike(dialect, resolved, `${escapeLike(String(value))}%`)
     case 'endswith':
-      return sql<SqlBool>`${sql.ref(resolved)} like binary ${`%${escapeLike(String(value))}`}`
+      return caseSensitiveLike(dialect, resolved, `%${escapeLike(String(value))}`)
     case 'exact':
     default:
       return value === null ? eb(resolved, 'is', null) : eb(resolved, '=', value)
@@ -234,6 +255,14 @@ function dedupeJoins(joins: readonly JoinSpec[]): JoinSpec[] {
   return out
 }
 
+function resolveCompileDialect(dialect: DatabaseDialect | undefined): DatabaseDialect {
+  if (dialect !== undefined) {
+    return dialect
+  }
+  const active = currentConnection()
+  return active === undefined ? 'mysql' : dialectOf(active)
+}
+
 /**
  * A lazy, immutable description of a query. Nothing touches the database until the
  * QuerySet is awaited (it is a thenable), `.fetch()`-ed, or `.get()`-ed. Chaining
@@ -335,6 +364,7 @@ export class QuerySet<Row, Lk, Selectable extends string = never>
   }
 
   private buildBase(db: ActiveConnection) {
+    const dialect = dialectOf(db)
     let query = db.selectFrom(this.tableName)
 
     const joins = this.relationsToJoin()
@@ -352,7 +382,7 @@ export class QuerySet<Row, Lk, Selectable extends string = never>
     for (const clause of this.state.clauses) {
       query = query.where((eb) => {
         const predicates = Object.entries(clause.lookups).map(([key, value]) =>
-          compileLookup(eb, key, value, this.relations, qualifyTable)
+          compileLookup(eb, dialect, key, value, this.relations, qualifyTable)
         )
         const combined = eb.and(predicates)
         return clause.negate ? eb.not(combined) : combined
@@ -419,14 +449,18 @@ export class QuerySet<Row, Lk, Selectable extends string = never>
     )
   }
 
-  /** Compile to SQL without a database. Used by unit tests and debugging. */
-  compile(): CompiledQuery {
-    return this.build(COMPILE_ONLY).compile()
+  /**
+   * Compile to SQL without a database. Used by unit tests and debugging. The
+   * dialect is `dialect` when given, else the active connection's (inside
+   * `withConnection`), else MySQL.
+   */
+  compile(dialect?: DatabaseDialect): CompiledQuery {
+    return this.build(compileOnly(resolveCompileDialect(dialect))).compile()
   }
 
-  /** Compile the COUNT query without a database. Used by unit tests and debugging. */
-  compileCount(): CompiledQuery {
-    return this.buildCount(COMPILE_ONLY).compile()
+  /** Compile the COUNT query without a database. Dialect as for `compile()`. */
+  compileCount(dialect?: DatabaseDialect): CompiledQuery {
+    return this.buildCount(compileOnly(resolveCompileDialect(dialect))).compile()
   }
 
   /** Execute against the active connection. */

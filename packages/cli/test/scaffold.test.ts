@@ -30,7 +30,7 @@ describe('scaffold commands', () => {
         "name: 'shop'"
       )
       await expect(readFile(join(projectDir, 'src/project.ts'), 'utf8')).resolves.toContain(
-        "mysqlFromEnv({ projectName: 'shop' })"
+        "databaseFromEnv({ projectName: 'shop' })"
       )
       const packageJson = await readFile(join(projectDir, 'package.json'), 'utf8')
       const parsedPackageJson = JSON.parse(packageJson) as ProjectPackageJson

@@ -16,9 +16,12 @@ import {
 } from '@tango-ts/migrations'
 import { createSuperuser, type UserRow } from '@tango-ts/contrib-auth'
 import {
+  createConnection,
   createMysqlConnection,
+  databaseConfigFromEnv,
   mysqlConfigFromEnv,
   withConnection,
+  type DatabaseConnectionConfig,
   type LooseDatabase,
   type MysqlConnectionConfig,
   type TangoApp
@@ -166,6 +169,17 @@ const DEFAULT_BUILD_COMMAND = 'yarn build'
 const DEFAULT_WATCH_DIRS = ['src'] as const
 export const DEFAULT_SERVE_HANDLER_PATH = './dist/project.js'
 
+/**
+ * The connection settings `migrate` and `createsuperuser` use — MySQL or
+ * PostgreSQL, picked from the URL scheme / `TANGO_DB_DIALECT` (see
+ * `databaseConfigFromEnv` in `@tango-ts/orm`).
+ */
+export function databaseConnectionOptionsFromEnv(
+  env: NodeJS.ProcessEnv = process.env
+): DatabaseConnectionConfig {
+  return databaseConfigFromEnv({}, env)
+}
+
 export function mysqlConnectionOptionsFromEnv(
   env: NodeJS.ProcessEnv = process.env
 ): MysqlConnectionOptions {
@@ -205,6 +219,51 @@ export async function ensureMysqlDatabase(
     const targetDb = createServerConnection(options)
     try {
       await executeProbe(targetDb)
+    } catch {
+      throw err
+    } finally {
+      await targetDb.destroy()
+    }
+  } finally {
+    await serverDb.destroy()
+  }
+}
+
+/**
+ * Create the configured database when it does not exist yet, for either
+ * dialect. MySQL goes through `ensureMysqlDatabase`. Postgres connects to the
+ * `postgres` maintenance database (Postgres has no `CREATE DATABASE IF NOT
+ * EXISTS`, so it checks `pg_database` first). As with MySQL, a server that
+ * refuses this — managed Postgres, PgBouncer without the maintenance database —
+ * is fine as long as the target database is reachable.
+ */
+export async function ensureDatabase(config: DatabaseConnectionConfig): Promise<void> {
+  if (config.dialect === 'mysql') {
+    await ensureMysqlDatabase({
+      host: config.host,
+      port: config.port,
+      user: config.user,
+      password: config.password,
+      database: config.database,
+      ...(config.ssl === undefined ? {} : { ssl: config.ssl }),
+      ...(config.connectionLimit === undefined
+        ? {}
+        : { connectionLimit: config.connectionLimit })
+    })
+    return
+  }
+  const serverDb = createConnection({ ...config, database: 'postgres' })
+  try {
+    const existing = await sql`
+      select 1 from pg_database where datname = ${config.database}
+    `.execute(serverDb)
+    if (existing.rows.length === 0) {
+      await sql`create database ${sql.id(config.database)}`.execute(serverDb)
+    }
+  } catch (err) {
+    const targetDb = createConnection(config)
+    try {
+      await sql`select 1`.execute(targetDb)
     } catch {
       throw err
     } finally {
@@ -458,11 +517,12 @@ export interface CreateSuperuserOptions {
 }
 
 function isDuplicateEntryError(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    (err as { code?: unknown }).code === 'ER_DUP_ENTRY'
-  )
+  if (typeof err !== 'object' || err === null) {
+    return false
+  }
+  const code = (err as { code?: unknown }).code
+  // MySQL ER_DUP_ENTRY / Postgres unique_violation (SQLSTATE 23505).
+  return code === 'ER_DUP_ENTRY' || code === '23505'
 }
 
 /**
@@ -474,11 +534,11 @@ function isDuplicateEntryError(err: unknown): boolean {
 export async function createSuperuserCommand(
   options: CreateSuperuserOptions
 ): Promise<UserRow> {
-  const dbOptions = {
-    ...mysqlConnectionOptionsFromEnv(),
+  const dbOptions: DatabaseConnectionConfig = {
+    ...databaseConnectionOptionsFromEnv(),
     ...(options.database === undefined ? {} : { database: options.database })
   }
-  const db = createMysqlConnection(dbOptions)
+  const db = createConnection(dbOptions)
   try {
     return await withConnection(db, () =>
       createSuperuser({

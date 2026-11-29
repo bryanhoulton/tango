@@ -3,8 +3,8 @@
 # Mirrors the local flow: build package dists (templates and package tests
 # resolve @tango-ts/* through dist types), typecheck, run the no-DB unit +
 # type-level suite, the built-package tests, and the integration suite against
-# a REAL MySQL — integration tests never skip when the DB is missing (project
-# policy), so the service container is not optional.
+# a REAL MySQL and a REAL PostgreSQL — integration tests never skip when a DB
+# is missing (project policy), so the service containers are not optional.
 #
 # Lint and the serverless bundle guards run in import-graph.yaml.
 name: Tests
@@ -38,6 +38,20 @@ jobs:
           --health-interval 3s
           --health-timeout 5s
           --health-retries 30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: tango
+          POSTGRES_DB: tango_test
+        ports:
+          # Host 5433 -> container 5432, matching docker-compose.yml.
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tango_test"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 30
 
     env:
       TANGO_DB_HOST: 127.0.0.1
@@ -45,6 +59,7 @@ jobs:
       TANGO_DB_USER: root
       TANGO_DB_PASSWORD: tango
       TANGO_DB_NAME: tango_test
+      TANGO_TEST_POSTGRES_URL: postgres://postgres:tango@127.0.0.1:5433/tango_test
 
     steps:
       - uses: actions/checkout@v4
@@ -78,5 +93,5 @@ jobs:
       - name: Built-package tests
         run: yarn vitest run --config vitest.package.config.ts
 
-      - name: Integration tests (real MySQL)
+      - name: Integration tests (real MySQL + PostgreSQL)
         run: yarn vitest run --config vitest.integration.config.ts

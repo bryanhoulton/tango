@@ -261,3 +261,39 @@ describe('QuerySet SQL compilation', () => {
     expect(parameters).toEqual([])
   })
 })
+
+describe('QuerySet SQL compilation (PostgreSQL)', () => {
+  it('quotes identifiers with double quotes and numbers placeholders', () => {
+    const { sql, parameters } = User.objects
+      .filter({ age__gte: 18, name: 'Ada' })
+      .compile('postgres')
+    expect(sql).toBe('select * from "users" where ("age" >= $1 and "name" = $2)')
+    expect(parameters).toEqual([18, 'Ada'])
+  })
+
+  it('compiles icontains as ILIKE with escaped wildcards', () => {
+    const { sql, parameters } = User.objects
+      .filter({ name__icontains: '50%_off' })
+      .compile('postgres')
+    expect(sql).toBe('select * from "users" where "name" ilike $1')
+    expect(parameters).toEqual(['%50\\%\\_off%'])
+  })
+
+  it('compiles case-sensitive lookups as plain LIKE (Postgres LIKE is case-sensitive)', () => {
+    expect(User.objects.filter({ name__startswith: 'Br' }).compile('postgres').sql).toBe(
+      'select * from "users" where "name" like $1'
+    )
+    expect(User.objects.filter({ name__contains: 'ry' }).compile('postgres').sql).toBe(
+      'select * from "users" where "name" like $1'
+    )
+  })
+
+  it('qualifies joined relation lookups with quoted aliases', () => {
+    const { sql } = Post.objects
+      .filter({ author__email__icontains: 'example.com' })
+      .compile('postgres')
+    expect(sql).toBe(
+      'select "posts".* from "posts" left join "users" as "author" on "posts"."authorId" = "author"."id" where "author"."email" ilike $1'
+    )
+  })
+})

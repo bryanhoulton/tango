@@ -25,10 +25,10 @@ export type {
 export {
   renderColumnDefinition,
   renderOperation,
-  renderOperations,
-  uniqueName
-} from './mysql.js'
-export type { RenderedSql } from './mysql.js'
+  renderOperations
+} from './render.js'
+export { uniqueName } from './ddl.js'
+export type { RenderedSql } from './ddl.js'
 export { introspectSchema } from './introspect.js'
 export {
   appliedMigrations,

@@ -23,11 +23,14 @@ import {
   type Middleware
 } from '@tango-ts/http'
 import {
+  createConnection,
   createMysqlConnection,
+  databaseConfigFromEnv,
   defineApp as defineOrmApp,
   mysqlConfigFromEnv,
   withConnection,
   type AnyModel,
+  type DatabaseEnvOptions,
   type LooseDatabase,
   type MysqlEnvOptions,
   type TangoApp
@@ -133,13 +136,25 @@ export interface TangoProject extends WebHandler {
   dispose(): Promise<void>
 }
 
-export type { MysqlEnvOptions }
+export type { DatabaseEnvOptions, MysqlEnvOptions }
+
+/**
+ * Build a database connection — MySQL or PostgreSQL — from
+ * `TANGO_DATABASE_URL`/`DATABASE_URL` (the scheme picks the dialect:
+ * `mysql://`, `postgres://`, `postgresql://`) or `TANGO_DB_*` variables plus
+ * `TANGO_DB_DIALECT`. See `databaseConfigFromEnv` in `@tango-ts/orm` for the
+ * resolution rules. Development defaults are refused when `NODE_ENV=production`.
+ */
+export function databaseFromEnv(options: DatabaseEnvOptions = {}): Kysely<LooseDatabase> {
+  return createConnection(databaseConfigFromEnv(options))
+}
 
 /**
  * Build a MySQL connection from `TANGO_DB_*` variables or
  * `TANGO_DATABASE_URL`/`DATABASE_URL` (see `mysqlConfigFromEnv` in
  * `@tango-ts/orm` for the resolution rules). Development defaults are refused
- * when `NODE_ENV=production`.
+ * when `NODE_ENV=production`. Prefer `databaseFromEnv()`, which also accepts
+ * PostgreSQL URLs.
  */
 export function mysqlFromEnv(options: MysqlEnvOptions = {}): Kysely<LooseDatabase> {
   return createMysqlConnection(mysqlConfigFromEnv(options))

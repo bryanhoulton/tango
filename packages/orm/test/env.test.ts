@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { mysqlConfigFromEnv } from '../src/index.js'
+import { databaseConfigFromEnv, mysqlConfigFromEnv } from '../src/index.js'
 
 describe('mysqlConfigFromEnv', () => {
   it('falls back to docker-compose development defaults outside production', () => {
@@ -98,9 +98,15 @@ describe('mysqlConfigFromEnv', () => {
     )
   })
 
-  it('rejects non-mysql URLs', () => {
+  it('rejects postgres URLs, pointing at databaseConfigFromEnv', () => {
     expect(() =>
       mysqlConfigFromEnv({}, { TANGO_DATABASE_URL: 'postgres://a:b@c/d' })
+    ).toThrow(/expected a mysql:\/\/ URL\. Use databaseConfigFromEnv/)
+  })
+
+  it('rejects URLs for unsupported databases', () => {
+    expect(() =>
+      mysqlConfigFromEnv({}, { TANGO_DATABASE_URL: 'sqlite://local.db' })
     ).toThrow(/mysql:\/\//)
   })
 
@@ -140,5 +146,106 @@ describe('mysqlConfigFromEnv', () => {
     )
     expect(config.host).toBe('db.example.com')
     expect(config.ssl).toEqual({ rejectUnauthorized: true })
+  })
+})
+
+describe('databaseConfigFromEnv', () => {
+  it('defaults to MySQL with the docker-compose MySQL defaults', () => {
+    expect(databaseConfigFromEnv({}, {})).toEqual({
+      dialect: 'mysql',
+      host: '127.0.0.1',
+      port: 3307,
+      user: 'root',
+      password: 'tango',
+      database: 'tango_test'
+    })
+  })
+
+  it('picks PostgreSQL from a postgres:// URL', () => {
+    expect(
+      databaseConfigFromEnv(
+        {},
+        { TANGO_DATABASE_URL: 'postgres://app:p%40ss@db.example.com:6432/kinworld?sslmode=require' }
+      )
+    ).toEqual({
+      dialect: 'postgres',
+      host: 'db.example.com',
+      port: 6432,
+      user: 'app',
+      password: 'p@ss',
+      database: 'kinworld',
+      ssl: { rejectUnauthorized: true }
+    })
+  })
+
+  it('accepts the postgresql:// scheme and DATABASE_URL', () => {
+    const config = databaseConfigFromEnv(
+      {},
+      { DATABASE_URL: 'postgresql://app:pw@db.example.com/shop' }
+    )
+    expect(config.dialect).toBe('postgres')
+    // A postgres URL without a port means the protocol default.
+    expect(config.port).toBe(5432)
+  })
+
+  it('maps sslmode values, and refuses unknown ones', () => {
+    const url = (mode: string) => ({
+      TANGO_DATABASE_URL: `postgres://a:b@c/d?sslmode=${mode}`
+    })
+    expect(databaseConfigFromEnv({}, url('disable')).ssl).toBeUndefined()
+    expect(databaseConfigFromEnv({}, url('verify-full')).ssl).toEqual({
+      rejectUnauthorized: true
+    })
+    expect(databaseConfigFromEnv({}, url('no-verify')).ssl).toEqual({
+      rejectUnauthorized: false
+    })
+    expect(() => databaseConfigFromEnv({}, url('prefer'))).toThrow(/sslmode/)
+  })
+
+  it('uses TANGO_DB_DIALECT and the Postgres development defaults', () => {
+    expect(databaseConfigFromEnv({}, { TANGO_DB_DIALECT: 'postgres' })).toEqual({
+      dialect: 'postgres',
+      host: '127.0.0.1',
+      port: 5433,
+      user: 'postgres',
+      password: 'tango',
+      database: 'tango_test'
+    })
+  })
+
+  it('lets an explicit dialect option win over TANGO_DB_DIALECT', () => {
+    expect(
+      databaseConfigFromEnv({ dialect: 'mysql' }, { TANGO_DB_DIALECT: 'postgres' }).dialect
+    ).toBe('mysql')
+  })
+
+  it('fails loudly when a declared dialect contradicts the URL', () => {
+    expect(() =>
+      databaseConfigFromEnv(
+        {},
+        { TANGO_DB_DIALECT: 'mysql', TANGO_DATABASE_URL: 'postgres://a:b@c/d' }
+      )
+    ).toThrow(/Conflicting database dialect/)
+    expect(() =>
+      databaseConfigFromEnv({ dialect: 'postgres' }, { TANGO_DATABASE_URL: 'mysql://a:b@c/d' })
+    ).toThrow(/Conflicting database dialect/)
+  })
+
+  it('rejects an invalid TANGO_DB_DIALECT', () => {
+    expect(() => databaseConfigFromEnv({}, { TANGO_DB_DIALECT: 'oracle' })).toThrow(
+      /TANGO_DB_DIALECT/
+    )
+  })
+
+  it('keeps the Vercel pool default for Postgres', () => {
+    expect(
+      databaseConfigFromEnv({}, { VERCEL: '1', TANGO_DB_DIALECT: 'postgres' }).connectionLimit
+    ).toBe(1)
+  })
+
+  it('refuses development defaults in production for Postgres too', () => {
+    expect(() =>
+      databaseConfigFromEnv({}, { NODE_ENV: 'production', TANGO_DB_DIALECT: 'postgres' })
+    ).toThrow(/Missing database configuration in production/)
   })
 })

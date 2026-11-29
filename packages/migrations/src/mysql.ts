@@ -1,15 +1,10 @@
+import { uniqueName, type RenderedSql } from './ddl.js'
 import type { Operation } from './operations.js'
 import type {
   ColumnSnapshot,
   ForeignKeySnapshot,
   TableSnapshot
 } from './snapshot.js'
-
-/** SQL produced for an operation: forward statements and their inverse. */
-export interface RenderedSql {
-  up: string[]
-  down: string[]
-}
 
 function q(identifier: string): string {
   return `\`${identifier}\``
@@ -21,11 +16,6 @@ function columnList(columns: string[]): string {
 
 function onDeleteClause(fk: ForeignKeySnapshot): string {
   return fk.onDelete === undefined ? '' : ` ON DELETE ${fk.onDelete.toUpperCase()}`
-}
-
-/** Deterministic name for a unique constraint so up/down agree. */
-export function uniqueName(table: string, columns: string[]): string {
-  return `${table}_${columns.join('_')}_uniq`
 }
 
 function mysqlType(column: ColumnSnapshot): string {
@@ -79,8 +69,8 @@ function defaultClause(column: ColumnSnapshot): string | undefined {
   return undefined
 }
 
-/** Render a single column definition (used by create, add, alter, and reversals). */
-export function renderColumnDefinition(column: ColumnSnapshot): string {
+/** Render a single MySQL column definition (used by create, add, alter, and reversals). */
+export function renderMysqlColumnDefinition(column: ColumnSnapshot): string {
   const parts = [q(column.name), mysqlType(column)]
   parts.push(column.nullable ? 'NULL' : 'NOT NULL')
   const def = defaultClause(column)
@@ -94,7 +84,7 @@ export function renderColumnDefinition(column: ColumnSnapshot): string {
 }
 
 function renderCreateTable(table: TableSnapshot): string {
-  const lines = Object.values(table.columns).map(renderColumnDefinition)
+  const lines = Object.values(table.columns).map(renderMysqlColumnDefinition)
   if (table.primaryKey.length > 0) {
     lines.push(`PRIMARY KEY (${columnList(table.primaryKey)})`)
   }
@@ -113,7 +103,7 @@ function renderAddForeignKey(table: string, fk: ForeignKeySnapshot): string {
 }
 
 /** Render one operation to forward + reverse MySQL DDL. */
-export function renderOperation(op: Operation): RenderedSql {
+export function renderMysqlOperation(op: Operation): RenderedSql {
   switch (op.kind) {
     case 'createTable':
       return {
@@ -133,7 +123,7 @@ export function renderOperation(op: Operation): RenderedSql {
     case 'addColumn':
       return {
         up: [
-          `ALTER TABLE ${q(op.table)} ADD COLUMN ${renderColumnDefinition(op.column)}`
+          `ALTER TABLE ${q(op.table)} ADD COLUMN ${renderMysqlColumnDefinition(op.column)}`
         ],
         down: [`ALTER TABLE ${q(op.table)} DROP COLUMN ${q(op.column.name)}`]
       }
@@ -141,16 +131,16 @@ export function renderOperation(op: Operation): RenderedSql {
       return {
         up: [`ALTER TABLE ${q(op.table)} DROP COLUMN ${q(op.column.name)}`],
         down: [
-          `ALTER TABLE ${q(op.table)} ADD COLUMN ${renderColumnDefinition(op.column)}`
+          `ALTER TABLE ${q(op.table)} ADD COLUMN ${renderMysqlColumnDefinition(op.column)}`
         ]
       }
     case 'alterColumn':
       return {
         up: [
-          `ALTER TABLE ${q(op.table)} MODIFY COLUMN ${renderColumnDefinition(op.to)}`
+          `ALTER TABLE ${q(op.table)} MODIFY COLUMN ${renderMysqlColumnDefinition(op.to)}`
         ],
         down: [
-          `ALTER TABLE ${q(op.table)} MODIFY COLUMN ${renderColumnDefinition(op.from)}`
+          `ALTER TABLE ${q(op.table)} MODIFY COLUMN ${renderMysqlColumnDefinition(op.from)}`
         ]
       }
     case 'renameColumn':
@@ -197,17 +187,4 @@ export function renderOperation(op: Operation): RenderedSql {
     case 'runSql':
       return { up: [op.up], down: [op.down] }
   }
-}
-
-/** Render a full ordered operation list. Reversal runs operations back-to-front. */
-export function renderOperations(operations: Operation[]): RenderedSql {
-  const up: string[] = []
-  for (const op of operations) {
-    up.push(...renderOperation(op).up)
-  }
-  const down: string[] = []
-  for (const op of [...operations].reverse()) {
-    down.push(...renderOperation(op).down)
-  }
-  return { up, down }
 }
