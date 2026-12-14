@@ -39,7 +39,8 @@
           "guides/functions",
           "guides/middleware",
           "guides/openapi",
-          "guides/admin"
+          "guides/admin",
+          "guides/realtime"
         ]
       },
       {

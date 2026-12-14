@@ -1,0 +1,38 @@
+{
+  "name": "@tango-ts/realtime",
+  "version": "0.10.0",
+  "description": "Realtime change events for Tango: a durable change feed in your database, fanned out to WebSocket clients across serverless instances.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./app": {
+      "types": "./dist/app.d.ts",
+      "import": "./dist/app.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json"
+  },
+  "files": [
+    "dist",
+    "migrations"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "kysely": "^0.29.2",
+    "pg": "^8.23.1"
+  },
+  "peerDependencies": {
+    "@tango-ts/auth": "*",
+    "@tango-ts/http": "*",
+    "@tango-ts/orm": "*"
+  }
+}

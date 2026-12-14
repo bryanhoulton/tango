@@ -21,7 +21,8 @@ lives where.
 | [`@tango-ts/functions`](/guides/functions) | Internal serverless functions: `defineFunction`, `createFunctionRegistry`, and `invoke` / `defer`. |
 | [`@tango-ts/server`](/project-structure) | Your entrypoints: `defineApp`, `defineProject`, `mysqlFromEnv`, and the middleware re-exports. |
 | [`@tango-ts/openapi`](/guides/openapi) | `addOpenApiRoute` / `generateOpenApi` — an OpenAPI 3.1 document derived from your routes, models, and serializers. |
-| [`@tango-ts/adapters`](/deployment/container) | Runs your project on a platform: the Node HTTP server and `vercelHandler` (via `@tango-ts/adapters/vercel`). Generated projects wire these for you. |
+| [`@tango-ts/adapters`](/deployment/container) | Runs your project on a platform: the Node HTTP server and `vercelHandler` (via `@tango-ts/adapters/vercel`), both with WebSocket upgrades for `acceptWebSocket()` routes. Generated projects wire these for you. |
+| [`@tango-ts/realtime`](/guides/realtime) | `defineRealtime` — model change events (`post.created` / `updated` / `deleted`) pushed to WebSocket clients, fanned out across serverless instances through a change-feed table in your database. |
 | [`@tango-ts/admin`](/guides/admin) | `addAdminRoutes` / `adminModel` — the admin's JSON API. |
 | [`@tango-ts/admin-ui`](/guides/admin) | The admin's prebuilt React SPA, served as static assets. Never imported by your server code. |
 | [`@tango-ts/cli`](/reference/cli) | The `tango` command: `startproject`, `startapp`, `makemigrations`, `check`, `migrate`, `createsuperuser`, `serve`, and `dev`. |
