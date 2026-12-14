@@ -33,6 +33,8 @@ const ENTRY_FILES = [
   // The admin API is server-side: it must never drag UI code into the bundle.
   'packages/admin/dist/index.js',
   'packages/views/dist/index.js',
+  // Realtime (WebSocket change feed) is opt-in but runs in the same function.
+  'packages/realtime/dist/index.js',
   'packages/serializers/dist/index.js',
   'packages/router/dist/index.js',
   'packages/orm/dist/index.js'

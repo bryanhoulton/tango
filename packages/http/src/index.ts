@@ -9,6 +9,18 @@ export {
   requestLog,
   securityHeaders
 } from './middleware.js'
+export {
+  acceptWebSocket,
+  isWebSocketRequest,
+  runWithWebSocketUpgrade,
+  WEBSOCKET_UPGRADE_HEADER
+} from './websocket.js'
+export type {
+  WebSocketConnection,
+  WebSocketMessage,
+  WebSocketOpenHandler,
+  WebSocketUpgradeSlot
+} from './websocket.js'
 export type {
   BodyLimitOptions,
   CorsOptions,

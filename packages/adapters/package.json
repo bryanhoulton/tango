@@ -26,6 +26,16 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@tango-ts/http": "*"
+    "@tango-ts/http": "*",
+    "@vercel/functions": ">=3.10.0",
+    "ws": ">=8"
+  },
+  "peerDependenciesMeta": {
+    "@vercel/functions": {
+      "optional": true
+    },
+    "ws": {
+      "optional": true
+    }
   }
 }

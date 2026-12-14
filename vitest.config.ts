@@ -17,6 +17,7 @@ export default defineConfig({
       '@tango-ts/migrations': new URL('./packages/migrations/src/index.ts', import.meta.url).pathname,
       '@tango-ts/openapi': new URL('./packages/openapi/src/index.ts', import.meta.url).pathname,
       '@tango-ts/orm': new URL('./packages/orm/src/index.ts', import.meta.url).pathname,
+      '@tango-ts/realtime': new URL('./packages/realtime/src/index.ts', import.meta.url).pathname,
       '@tango-ts/router': new URL('./packages/router/src/index.ts', import.meta.url).pathname,
       '@tango-ts/serializers': new URL('./packages/serializers/src/index.ts', import.meta.url).pathname,
       '@tango-ts/server': new URL('./packages/server/src/index.ts', import.meta.url).pathname,

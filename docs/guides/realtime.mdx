@@ -1,0 +1,100 @@
+---
+title: "Realtime"
+description: "Push model changes to every connected client over WebSockets, on Vercel or any Node server."
+---
+
+`@tango-ts/realtime` sends "created / updated / deleted" events to every
+connected WebSocket client within about a second, no matter which request,
+process, or serverless instance made the change. It needs nothing but the
+database you already have.
+
+```txt
+client ──WebSocket──▶ GET /ws (instance A) ◀── polls ── tango_realtime_events ◀── append ── PATCH /todos/1 (instance B)
+                                           ◀── NOTIFY (optional, Postgres) ─────────────────┘
+```
+
+## Setup
+
+```sh
+yarn add @tango-ts/realtime ws @vercel/functions
+yarn tango migrate --app node_modules/@tango-ts/realtime/dist/app.js
+```
+
+Declare it once, and a channel per resource:
+
+```ts
+// src/apps/core/realtime.ts
+import { defineRealtime } from '@tango-ts/realtime'
+
+export const realtime = defineRealtime()
+export const postEvents = realtime.channel<PostRow>('post', { serialize: postJson })
+```
+
+Publish where the change happens. Inside `atomic()` the event commits or rolls
+back with the change:
+
+```ts
+await atomic(async () => {
+  const row = await Post.objects.create(data)
+  await postEvents.created(row)
+})
+await postEvents.updated(row)
+await postEvents.deleted(id)
+```
+
+Mount the socket. It authenticates exactly like `apiView`:
+
+```ts
+route('GET', '/ws/', realtime.socketView({
+  authentication: [tokenAuth],
+  permissions: [IsAuthenticated],
+  filter: (event, user) => true // optional per-user visibility
+}))
+```
+
+## Protocol
+
+One JSON object per text frame:
+
+| Message | Meaning |
+| --- | --- |
+| `{"type":"ready","cursor":"41","resync":false}` | First message. If `resync` is true, refetch your data: the cursor you sent is no longer in the feed. |
+| `{"type":"post.updated","id":"7","post":{…},"cursor":"42","at":"…"}` | Also `post.created`. The object is under the channel name. |
+| `{"type":"post.deleted","id":"7","cursor":"43","at":"…"}` | |
+| `{"type":"heartbeat","cursor":"43"}` | Every 25 s. No message for ~60 s means the link is dead: reconnect. |
+| `{"type":"reconnect","cursor":"43"}` | Sent before the server closes the socket (1001) at `maxConnectionMs`. |
+
+Reconnect with `GET /ws/?cursor=<last cursor>` and you receive everything you
+missed (within the feed's 24 h retention). Send `{"type":"ping"}` to get a
+`{"type":"pong"}`.
+
+## On Vercel
+
+Vercel Functions accept WebSockets with Fluid compute (the default for new
+projects). Keep `vercelHandler(project)` as the entrypoint; nothing else
+changes. Things to know:
+
+- **A socket is pinned to one instance**, and instances cannot message each
+  other. That is why changes go through the feed table: every instance with
+  open sockets polls it (`pollIntervalMs`, default 1 s), one cheap query per
+  instance, not per socket.
+- **Sockets close at the max duration** (300 s on Hobby). The server closes
+  them itself at 280 s with a `reconnect` message; clients resume by cursor.
+- **Billing:** an open socket keeps its instance alive, and provisioned memory
+  is billed for the whole time an instance has a connection open (Hobby
+  includes 360 GB-hours a month, at 2 GB per instance). Connect while your app
+  is in the foreground, not around the clock.
+
+### Faster cross-instance delivery (PostgreSQL)
+
+```ts
+import { defineRealtime, postgresWakeup } from '@tango-ts/realtime'
+
+const listenUrl = process.env.TANGO_REALTIME_LISTEN_URL // postgres://...:5432/...
+export const realtime = defineRealtime(listenUrl ? { wakeup: postgresWakeup({ listenUrl }) } : {})
+```
+
+Publishing then sends `pg_notify` (through your normal pooled connection), and
+each instance with open sockets holds one `LISTEN` connection and polls the
+moment it hears one. `LISTEN` needs a session, so `listenUrl` must bypass
+PgBouncer: on PlanetScale Postgres, use the direct port (5432), not 6432.

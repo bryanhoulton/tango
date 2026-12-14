@@ -1,7 +1,25 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  STATUS_CODES,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse
+} from 'node:http'
 import { Buffer } from 'node:buffer'
+import type { Duplex } from 'node:stream'
 
-import { consoleLogger, errorFields, type Logger } from '@tango-ts/http'
+import type { WebSocket as WsSocket, WebSocketServer } from 'ws'
+
+import {
+  consoleLogger,
+  errorFields,
+  isWebSocketRequest,
+  runWithWebSocketUpgrade,
+  type Logger,
+  type WebSocketOpenHandler
+} from '@tango-ts/http'
+
+import { loadWebSocketServer, wrapWsSocket } from './websocket.js'
 
 export type WebHandler = (request: Request) => Promise<Response> | Response
 
@@ -108,6 +126,30 @@ async function writeResponse(res: ServerResponse, response: Response): Promise<v
   res.end(Buffer.from(body))
 }
 
+/**
+ * Answer an upgrade request with a plain HTTP response (a 401, a 426, ...)
+ * on the raw socket, then close it. Used when the handler declined to accept
+ * the WebSocket.
+ */
+async function writeRawResponse(socket: Duplex, response: Response): Promise<void> {
+  const body = Buffer.from(await response.arrayBuffer())
+  const lines = [`HTTP/1.1 ${response.status} ${STATUS_CODES[response.status] ?? ''}`]
+  response.headers.forEach((value, key) => {
+    if (key !== 'content-length' && key !== 'connection') {
+      lines.push(`${key}: ${value}`)
+    }
+  })
+  lines.push(`content-length: ${body.byteLength}`, 'connection: close', '', '')
+  socket.write(lines.join('\r\n'))
+  socket.end(body)
+}
+
+const CLOSE_WEBSOCKETS = Symbol.for('tango.closeWebSockets')
+
+interface WebSocketCapableServer extends Server {
+  [CLOSE_WEBSOCKETS]?: () => void
+}
+
 function errorResponse(): Response {
   return Response.json({ detail: 'Internal server error.' }, { status: 500 })
 }
@@ -122,7 +164,7 @@ export function createNodeServer(
 ): Server {
   const logger = options.logger ?? consoleLogger()
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES
-  return createServer((req, res) => {
+  const server: WebSocketCapableServer = createServer((req, res) => {
     void (async () => {
       try {
         const request = await requestFromNode(req, maxBodyBytes)
@@ -143,6 +185,57 @@ export function createNodeServer(
       }
     })()
   })
+
+  // WebSocket upgrades run through the same Web handler: routing, middleware
+  // and authentication decide, and a route that calls `acceptWebSocket()` gets
+  // the upgraded socket. `ws` is loaded on the first upgrade only.
+  let wss: WebSocketServer | undefined
+  const open = new Set<WsSocket>()
+  const upgrade = (
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    onOpen: WebSocketOpenHandler
+  ): Promise<void> =>
+    loadWebSocketServer().then((WebSocketServerClass) => {
+      wss ??= new WebSocketServerClass({ noServer: true })
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        open.add(ws)
+        ws.on('close', () => open.delete(ws))
+        onOpen(wrapWsSocket(ws, logger))
+      })
+    })
+
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    void (async () => {
+      try {
+        const request = await requestFromNode(req, maxBodyBytes)
+        if (!isWebSocketRequest(request)) {
+          socket.destroy()
+          return
+        }
+        const { response, onOpen } = await runWithWebSocketUpgrade(request, handler)
+        if (onOpen === undefined) {
+          await writeRawResponse(socket, response)
+          return
+        }
+        await upgrade(req, socket, head, onOpen)
+      } catch (err) {
+        logger.error('Unhandled error while upgrading request', {
+          method: req.method,
+          path: req.url,
+          ...errorFields(err)
+        })
+        await writeRawResponse(socket, errorResponse()).catch(() => socket.destroy())
+      }
+    })()
+  })
+  server[CLOSE_WEBSOCKETS] = () => {
+    for (const ws of open) {
+      ws.close(1001, 'Server shutting down')
+    }
+  }
+  return server
 }
 
 function isServer(value: WebHandler | Server): value is Server {
@@ -184,7 +277,10 @@ export function serve(
         close: () =>
           new Promise<void>((closeResolve, closeReject) => {
             // Drop idle keep-alive sockets so close() resolves once in-flight
-            // requests finish instead of hanging on idle connections.
+            // requests finish instead of hanging on idle connections. Open
+            // WebSockets are told the server is going away (close 1001).
+            const closeWebSockets = (server as WebSocketCapableServer)[CLOSE_WEBSOCKETS]
+            closeWebSockets?.()
             server.closeIdleConnections()
             server.close((err) => {
               if (err !== undefined) {

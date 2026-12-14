@@ -24,6 +24,11 @@ dispatch, ORM access, or platform adapters.
 - Built-in middleware: `cors(...)` (including `OPTIONS` preflights), `securityHeaders(...)`,
   `bodyLimit({ maxBytes })`, `requestLog(...)` (structured logs with `x-request-id`).
 - `Logger` contract, `consoleLogger()` (JSON lines), `errorFields(err)`.
+- WebSocket upgrades for Web handlers: `acceptWebSocket(request, onOpen)` (call
+  last, after auth; 426 for plain HTTP, 501 when the adapter cannot upgrade),
+  `isWebSocketRequest`, the runtime-neutral `WebSocketConnection`
+  (`send`/`close`/`onMessage`/`onClose`/`isOpen`), and
+  `runWithWebSocketUpgrade(request, handler)` for adapters.
 
 ## Design patterns that matter here
 
@@ -33,6 +38,11 @@ dispatch, ORM access, or platform adapters.
 - **Auth handoff:** view/auth layers may attach `user`; HTTP itself does not decide
   authentication.
 - **Small core:** platform adapters should wrap this package, not change it.
+- **Upgrades without a 101 Response:** the Fetch API cannot express a protocol
+  switch, so `acceptWebSocket` records the open handler in a request-scoped
+  `AsyncLocalStorage` slot the adapter opened and returns a marked placeholder.
+  The slot survives middleware that rebuilds the response; a middleware that
+  answers on its own (403, 429) cancels the upgrade.
 
 ## Public contract
 
@@ -42,5 +52,7 @@ Everything exported from `src/index.ts`.
 
 - Unit (`test/middleware.test.ts`): middleware composition order, CORS preflight and
   response decoration, security headers, body limits, and request logging.
+- Unit (`test/websocket.test.ts`): upgrade detection, 426/501 answers, the slot
+  surviving `requestLog`/`securityHeaders`, middleware vetoes, per-request scoping.
 - Also covered through `@tango-ts/router` and `@tango-ts/views` tests, including real
   Web `Request` / `Response` integration.

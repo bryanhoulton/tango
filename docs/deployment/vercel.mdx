@@ -67,6 +67,14 @@ vercel deploy
     if Deployment Protection covers the deployment URL. See
     [Internal Functions](/guides/functions).
   </Accordion>
+  <Accordion title="WebSockets need Fluid compute">
+    `vercelHandler` upgrades routes that call `acceptWebSocket()` through
+    `upgradeWebSocket()` from `@vercel/functions` (install it and `ws`).
+    Fluid compute must be on (the default for new projects). Each socket is
+    pinned to one instance, closes at the function's max duration, and keeps
+    the instance's provisioned memory billing running while open. See
+    [Realtime](/guides/realtime) for cross-instance fan-out.
+  </Accordion>
 </AccordionGroup>
 
 ## Serving the admin UI
