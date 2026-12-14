@@ -88,6 +88,10 @@ export function databaseFeed(options: DatabaseFeedOptions = {}): RealtimeFeed {
         await getConnection()
           .deleteFrom(RealtimeEvent.tableName)
           .where('createdAt', '<', new Date(Date.now() - retentionMs))
+          // Never the row just written: MySQL DATETIME keeps whole seconds, so a fresh row's
+          // createdAt can already look older than a short retention. Emptying the table would also
+          // reset bounds().latest to 0 and make the next cursor look like a hole.
+          .where('id', '<', row.id)
           .execute()
       }
       return row.id
