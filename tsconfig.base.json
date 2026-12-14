@@ -6,6 +6,7 @@
     "moduleResolution": "Bundler",
     "paths": {
       "@tango-ts/adapters/vercel": ["./packages/adapters/src/vercel.ts"],
+      "@tango-ts/realtime/app": ["./packages/realtime/src/app.ts"],
       "@tango-ts/*": ["./packages/*/src/index.ts"]
     },
     "strict": true,
