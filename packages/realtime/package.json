@@ -1,6 +1,6 @@
 {
   "name": "@tango-ts/realtime",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Realtime change events for Tango: a durable change feed in your database, fanned out to WebSocket clients across serverless instances.",
   "license": "MIT",
   "type": "module",
